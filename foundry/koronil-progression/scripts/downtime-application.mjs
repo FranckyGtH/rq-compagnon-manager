@@ -29,6 +29,7 @@ export function attachDowntime(app,screen,state,actor,updateSummary) {
       const activity=value().activities.find(a=>a.id===id),wish=value().requests.find(a=>a.id===id),entry=wish??activity??{title:'',type:'project',description:'',dp:0};
       container.innerHTML=`<form data-request-form><label>Title<input name="title" maxlength="150" value="${esc(entry.title)}" required></label><label>Type<select name="type" ${activity?.invested>0?'disabled':''}>${options(entry.type)}</select></label><label data-training-skill-label hidden>Skill to train<select name="trainingSkill" data-training-skill></select></label><p data-training-help hidden>1 DP grants one training applied to the selected skill. Skills already assigned TP or another Training are excluded. Details only costs 0 DP.</p><label>What are you seeking?<textarea name="description" rows="4" maxlength="10000">${esc(entry.description)}</textarea></label><label>DP requested<input name="dp" type="number" min="0" max="1000000" step="1" value="${wish?.dp??0}" required></label><button type="submit">Keep in draft</button><button type="button" data-cancel-editor>Cancel</button><p data-editor-error></p></form>`;
       const form=container.querySelector('form');
+      if(app.role==='player')form.querySelector('[type=submit]').remove();
       const updateCost=()=>{if(form.elements.type.value==='training')form.elements.dp.value=form.elements.trainingSkill.value==='details-only'?'0':'1';};
       const prompt=()=>{
         const training=form.elements.type.value==='training';form.elements.description.placeholder=downtimePrompts[form.elements.type.value];
@@ -37,16 +38,25 @@ export function attachDowntime(app,screen,state,actor,updateSummary) {
       };prompt();form.elements.type.addEventListener('change',prompt);
       form.elements.trainingSkill.addEventListener('change',()=>{updateCost();const row=readPlayerActor(actor,game.user,app.role).rows.find(row=>row.id===form.elements.trainingSkill.value);if(row&&!form.elements.title.value.trim())form.elements.title.value=`Training: ${row.name}`.slice(0,150);});
       form.querySelector('[data-cancel-editor]').onclick=()=>{container.replaceChildren();};
-      form.onsubmit=event=>{
-        event.preventDefault();const dp=Number(form.elements.dp.value),title=form.elements.title.value.trim();
-        if(!title||!Number.isSafeInteger(dp)||dp<0||dp>1000000){form.querySelector('[data-editor-error]').textContent='Enter a title and a whole, non-negative DP amount.';return;}
-        const request={id:id??(globalThis.crypto?.randomUUID?.()??foundry.utils.randomID(32)),title,type:form.elements.type.value,description:form.elements.description.value.trim(),dp,revision:activity?.revision??null};
+      const collect=(draft,report=false)=>{
+        const dp=Number(form.elements.dp.value),title=form.elements.title.value.trim(),output=form.querySelector('[data-editor-error]');
+        output.textContent='';
+        if(!form.checkValidity()){if(report)form.reportValidity();return false;}
+        if(!title||!Number.isSafeInteger(dp)||dp<0||dp>1000000){output.textContent='Enter a title and a whole, non-negative DP amount.';return false;}
+        const request={id:id??(form.dataset.newRequestId??=(globalThis.crypto?.randomUUID?.()??foundry.utils.randomID(32))),title,type:form.elements.type.value,description:form.elements.description.value.trim(),dp,revision:activity?.revision??null};
         if(request.type==='training'&&form.elements.trainingSkill.value!=='details-only') {
-          const row=trainingSkillOptions(state.draft,readPlayerActor(actor,game.user,app.role),id).find(row=>row.id===form.elements.trainingSkill.value);
-          if(!row||dp!==1){form.querySelector('[data-editor-error]').textContent='Choose an eligible, unassigned Training skill (1 DP).';return;}
+          const row=trainingSkillOptions(draft,readPlayerActor(actor,game.user,app.role),request.id).find(row=>row.id===form.elements.trainingSkill.value);
+          if(!row||dp!==1){output.textContent='Choose an eligible, unassigned Training skill (1 DP).';return false;}
           request.trainingSkill={itemId:row.id,name:row.name,start:baseline(row),fullBefore:Number.isFinite(row.effective)?row.effective:null};
-        } else if(request.type==='training'&&dp!==0){form.querySelector('[data-editor-error]').textContent='Details-only updates cost 0 DP.';return;}
-        const target=store(),index=target.requests.findIndex(a=>a.id===request.id);if(index<0)target.requests.push(request);else target.requests[index]=request;
+        } else if(request.type==='training'&&dp!==0){output.textContent='Details-only updates cost 0 DP.';return false;}
+        const target=draft.downtime??=emptyDowntime(),index=target.requests.findIndex(a=>a.id===request.id);if(index<0)target.requests.push(request);else target.requests[index]=request;
+        return true;
+      };
+      form.collectManagerDowntime=collect;
+      form.onsubmit=event=>{
+        event.preventDefault();
+        if(app.role==='player'){screen.closest('.kp-player-panel').querySelector('[data-save]').click();return;}
+        if(!collect(state.draft,true))return;
         state.dirty=true;render();updateSummary();app.updateMarkdownSummary?.();
       };
     };

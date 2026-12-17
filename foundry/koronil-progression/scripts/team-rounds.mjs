@@ -7,6 +7,7 @@ import { verifyDMExchange, publishDMExchange, resumeDMExchange } from './dm-sync
 import { readPlayerActor } from './player-rules.mjs';
 import { readReadableDistribution, writeReadableDistribution } from './readable-notes.mjs';
 import { seasons } from './season-training.mjs';
+import { referenceSnapshot, characterResyncPlan, applyCharacterResync } from './actor-reference.mjs';
 
 const groupFlag='companionManagerGroups';
 const groupPath='flags.world.'+groupFlag;
@@ -126,18 +127,93 @@ export async function previewManagerRound({teamId,name,amounts,seasonList,except
   }
   return {name:title,teamId,teamName:team.name,teamRevision:team.revision,defaults,seasonList,rows};
 }
-export async function createManagerRound(preview) {
+export async function createManagerRound(preview,{backup=false}={}) {
   const pack=groupPack(true),{data:team}=await groupDocument(pack,preview.teamId,'team');
   if(team.revision!==preview.teamRevision)throw new Error('Team membership changed. Preview the distribution again.');
   const included=preview.rows.filter(row=>row.included);
   if(!included.length||included.some(row=>row.error))throw new Error('Resolve or exclude blocked recipients, then preview again.');
-  const data={schema:1,kind:'round',name:groupName(preview.name),teamId:preview.teamId,teamName:preview.teamName,defaults:preview.defaults,seasonList:preview.seasonList,excluded:preview.rows.filter(row=>!row.included).map(({uuid,name})=>({uuid,name})),createdAt:new Date().toISOString(),dm:game.user.id,rows:included.map(({uuid,name,amounts,seasons,beforeRevision})=>({uuid,name,amounts,seasons,beforeRevision,publication:groupID(),publishedAt:null,error:null}))};
+  const data={schema:1,kind:'round',name:groupName(preview.name),teamId:preview.teamId,teamName:preview.teamName,defaults:preview.defaults,seasonList:preview.seasonList,excluded:preview.rows.filter(row=>!row.included).map(({uuid,name})=>({uuid,name})),createdAt:new Date().toISOString(),dm:game.user.id,rows:included.map(({uuid,name,amounts,seasons,beforeRevision})=>({uuid,name,amounts,seasons,beforeRevision,publication:groupID(),publishedAt:null,error:null,...(backup?{backupId:foundry.utils.randomID(16)}:{})})),...(backup?{backup:{state:'pending'}}:{})};
   return saveGroupDocument(pack,null,data,null);
+}
+const roundBackupFlag='companionManagerRoundBackup';
+async function getRoundBackup(pack,round,row) {
+  const document=await pack.getDocument(row.backupId);
+  if(!document)return null;
+  const backup=document.flags?.world?.[roundBackupFlag];
+  if(backup?.schema!==1||backup.roundId!==round.id||backup.actorUuid!==row.uuid||backup.bundle?.worldId!==(game.world?.id??null)||backup.bundle?.dossier?.flags?.world?.companionManagerDM?.actorUuid!==row.uuid)throw new Error('Invalid or mismatched distribution backup for '+row.name+'.');
+  return backup;
+}
+function roundBackupBundle(actor,round) {
+  const {document,data}=dmDossiers.get(actor.uuid);
+  const snapshot=referenceSnapshot(actor,'Before distribution: '+round.name);
+  return {format:'CompagnonManagerDMBackup',schema:1,createdAt:snapshot.at,worldId:game.world?.id??null,foundryVersion:game.version,systemVersion:game.system.version,actor:snapshot.actor,dossier:groupCopy(document.toObject(true)),sourceDossierRevision:data.revision};
+}
+async function prepareRoundBackups(pack,round,isDirty) {
+  const checked=[];
+  for(const row of round.rows) {
+    if(isDirty(row.uuid))throw new Error(row.name+': save or reload unsaved edits before backing up.');
+    const {actor,data}=await roundActorData(row.uuid),{saved}=savedRoundNotes(actor);
+    checkRoundAvailable(actor,data,saved);
+    if((saved.sharedRevision??null)!==row.beforeRevision)throw new Error(row.name+': publication changed after preview. Cancel this round and preview again.');
+    checked.push({row,bundle:roundBackupBundle(actor,round)});
+  }
+  for(const {row,bundle} of checked) {
+    const prior=await getRoundBackup(pack,round,row);
+    if(prior) {
+      if(JSON.stringify(prior.bundle.actor)!==JSON.stringify(bundle.actor)||JSON.stringify(prior.bundle.dossier)!==JSON.stringify(bundle.dossier))throw new Error(row.name+': the character or dossier changed since it was backed up. Cancel this round and preview again.');
+      continue;
+    }
+    const record={schema:1,roundId:round.id,actorUuid:row.uuid,bundle};
+    await pack.documentClass.create({_id:row.backupId,name:`Backup — ${round.name} — ${row.name}`,ownership:{default:0},flags:{world:{[roundBackupFlag]:record}},pages:[{name:'Restoration point',type:'text',text:{format:1,content:`<h2>${escapeHTML(row.name)}</h2><p>Before ${escapeHTML(round.name)} · ${escapeHTML(bundle.createdAt)}</p><p>Use Distribution Rounds → Follow-up to restore or export this backup.</p>`}}]},{pack:pack.collection,keepId:true});
+    const saved=await getRoundBackup(pack,round,row);
+    if(!saved||JSON.stringify(saved.bundle)!==JSON.stringify(bundle))throw new Error('Backup could not be verified for '+row.name+'. No rewards were sent.');
+  }
+  // Recheck every recipient after all writes; none may be published on a partial backup.
+  for(const {row,bundle} of checked) {
+    const {actor}=await roundActorData(row.uuid),current=roundBackupBundle(actor,round);
+    if(JSON.stringify(current.actor)!==JSON.stringify(bundle.actor)||JSON.stringify(current.dossier)!==JSON.stringify(bundle.dossier))throw new Error(row.name+': the character or dossier changed during backup. No rewards were sent.');
+  }
+  const {id,...record}=round;
+  return saveGroupDocument(pack,id,{...record,backup:{state:'ready',at:new Date().toISOString()}},round.revision);
+}
+export async function exportRoundBackup(id,uuid) {
+  const pack=groupPack(),round={id,...(await groupDocument(pack,id,'round')).data},row=round.rows.find(item=>item.uuid===uuid);
+  const backup=row?.backupId?await getRoundBackup(pack,round,row):null;
+  if(!backup)throw new Error('No verified distribution backup is available.');
+  return foundry.utils.saveDataToFile(JSON.stringify(backup.bundle,null,2),'application/json',`Compagnon-Round-${id}-${row.backupId}.json`);
+}
+export async function roundRestorePlan(id,uuid) {
+  const pack=groupPack(true),round={id,...(await groupDocument(pack,id,'round')).data},row=round.rows.find(item=>item.uuid===uuid);
+  const backup=row?.backupId?await getRoundBackup(pack,round,row):null;
+  if(!backup||round.backup?.state!=='ready')throw new Error('No verified distribution backup is available.');
+  const {actor,data}=await roundActorData(uuid);
+  if(actorRoundLocked(actor,data))throw new Error('Finish the interrupted operation in Maintenance before restoring.');
+  if(data.synchronization?.distributionRound&& !groupLinkMatches(data.synchronization.distributionRound,round,row))throw new Error('Another distribution is open for this character. Resolve it before rolling back.');
+  return {id,uuid,revision:round.revision,plan:characterResyncPlan(actor,{mode:'export',exportData:backup.bundle,clearRequests:false})};
+}
+export async function restoreRoundCharacter(review) {
+  const {id,uuid,revision,plan}=review,pack=groupPack(true);
+  if(groupBusy.has(id))throw new Error('A distribution operation is already running.');
+  groupBusy.add(id);
+  try {
+    const {data:round}=await groupDocument(pack,id,'round');
+    if(round.revision!==revision)throw new Error('Distribution changed. Preview the restoration again.');
+    const {actor,data}=await roundActorData(uuid),row=round.rows.find(item=>item.uuid===uuid);
+    if(!row?.backupId||actorRoundLocked(actor,data)||data.revision!==plan.dossierRevision)throw new Error('Character or dossier changed. Preview the restoration again.');
+    // Close the recipient before writing to the sheet so an interrupted restore cannot trigger a resend.
+    row.closedAs='Restoration requested';row.error=null;
+    const saved=await saveGroupDocument(pack,id,round,revision);
+    const {id:ignore,...record}=saved;
+    const current=record.rows.find(item=>item.uuid===uuid);
+    try {await applyCharacterResync(actor,plan);current.closedAs='Restored';}
+    catch(error){current.error=error.message;await saveGroupDocument(pack,id,record,saved.revision);throw error;}
+    await saveGroupDocument(pack,id,record,saved.revision);
+  }finally{groupBusy.delete(id);}
 }
 async function sendRoundRecipient(round,row,isDirty) {
   if(isDirty(row.uuid))throw new Error('Unsaved DM draft. Save or reload before resuming.');
   const {actor,data}=await roundActorData(row.uuid);
-    const {snapshot,saved}=savedRoundNotes(actor);
+  const {snapshot,saved}=savedRoundNotes(actor);
   const link={id:round.id,publication:row.publication};
   if(data.progression.history.some(tx=>tx.plan?.distributionRound?.publication===row.publication))return;
   if(data.synchronizationPending?.distributionRound?.publication===row.publication) {
@@ -152,6 +228,10 @@ async function sendRoundRecipient(round,row,isDirty) {
   }
   checkRoundAvailable(actor,data,saved);
   if((saved.sharedRevision??null)!==row.beforeRevision)throw new Error('The saved publication changed after preview. Review this character; no points were sent.');
+  if(round.backup) {
+    const backup=await getRoundBackup(groupPack(),round,row),current=roundBackupBundle(actor,round);
+    if(!backup||JSON.stringify(backup.bundle.actor)!==JSON.stringify(current.actor)||JSON.stringify(backup.bundle.dossier)!==JSON.stringify(current.dossier))throw new Error('Character or dossier changed since backup. Cancel this round and preview again.');
+  }
   const draft={...saved.draft,amounts:row.amounts,seasons:row.seasons.map((season,index)=>({id:row.publication+'-'+index,season,choice:'pending',stat:null,start:null}))};
   const notes=writeReadableDistribution(actor.system.background.biography,draft,snapshot,game.user,saved.fingerprint,row.publication);
   await publishDMExchange(actor,notes,saved.fingerprint,link);
@@ -162,10 +242,13 @@ export async function resumeManagerRound(id,{isDirty=()=>false}={}) {
   groupBusy.add(id);
   try {
     let round={id,...(await groupDocument(pack,id,'round')).data};
+    if(round.cancellation)throw new Error('This distribution is closing or cancelled. Resume cancellation instead.');
+    if(round.backup?.state==='pending')round=await prepareRoundBackups(pack,round,isDirty);
     for(let i=0;i<round.rows.length;i++) {
       const row=round.rows[i];
       if(round.cancellation)throw new Error('This distribution is closing or cancelled. Resume cancellation instead.');
-      if(row.publishedAt)continue;
+      if(row.publishedAt||row.closedAs)continue;
+      if(round.backup&&!await getRoundBackup(pack,round,row))throw new Error('The saved backup for '+row.name+' is missing. No further rewards were sent.');
       if((await groupDocument(pack,id,'round')).data.revision!==round.revision)throw new Error('Distribution changed. Refresh before resuming.');
       try {
         await sendRoundRecipient(round,row,isDirty);
@@ -204,7 +287,7 @@ export async function cancelManagerRound(id,{isDirty=()=>false}={}) {
           if(actorRoundLocked(actor,data))throw new Error('Cancellation recorded. Recover the character update lock in Maintenance.');
           row.closedAs='Cancelled';
         }else if(match(data.synchronizationPending?.distributionRound)) {
-          throw new Error('Recover the interrupted publication in Character → Maintenance, then resume cancellation.');
+          throw new Error('Recover the interrupted publication in Maintenance, then resume cancellation.');
         }else if(match(data.synchronization?.distributionRound)) {
           await cancelUnappliedDistribution(actor,savedRoundNotes(actor).saved.fingerprint);row.closedAs='Cancelled';
         }else if(row.publishedAt||actorRoundLocked(actor,data)||savedRoundNotes(actor).saved.sharedRevision===row.publication) {
@@ -221,7 +304,7 @@ export async function trackManagerRound(id) {
   const {data:round}=await groupDocument(groupPack(),id,'round');
   const rows=[];
   for(const row of round.rows) {
-    if(row.closedAs){rows.push({...row,status:row.closedAs,detail:round.cancellation?.at??''});continue;}
+    if(row.closedAs){rows.push({...row,status:row.closedAs,detail:row.error??round.cancellation?.at??''});continue;}
     let status='Pending publication',detail=row.error??'';
     try {
       const {actor,data}=await roundActorData(row.uuid);

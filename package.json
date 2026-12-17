@@ -1,6 +1,6 @@
 {
   "name": "rq-compagnon-manager",
-  "version": "0.18.6",
+  "version": "0.18.9",
   "private": true,
   "type": "module",
   "description": "RuneQuest Glorantha DM and PC progression managers for Foundry VTT",

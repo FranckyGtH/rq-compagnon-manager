@@ -73,9 +73,14 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.lastExports=new Map();
     this.screen='summary';
   }
-  get title() { return 'RQ compagnon Manager DM · v0.18.6'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.9'; }
   loadState(snapshot) {
     requireGM();
+    const active=transactionStore(game.actors.get(snapshot.id)).active;
+    if(active?.statStage){
+      this.states.set(snapshot.id,{draft:structuredClone(active.plan.draft),fingerprint:active.plan.fingerprint,present:true,origin:'GM declaration',dirty:false,error:null});
+      return;
+    }
     super.loadState(snapshot);
   }
   async _prepareContext(options) {
@@ -88,13 +93,14 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
   }
   async _renderHTML(context) {
     requireGM();
+    this.reviewedStatChanges=null;
     const root=await super._renderHTML(context);
     root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.18.6 · Publish team rewards together; review and apply each character separately.';
+    root.querySelector('footer').textContent='v0.18.9 · Publish team rewards together; review and apply each character separately.';
     const save=root.querySelector('[data-save]');
-    if(save)save.textContent='Save / synchronize DM publication';
+    if(save)save.textContent='Save changes';
     const reload=root.querySelector('[data-reload]');
     if(reload)reload.textContent='Load saved request (discard draft)';
     const button=document.createElement('button');
@@ -102,9 +108,6 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     button.disabled=!context.snapshot;
     button.title='Back up the saved character, including its saved request notes. Unsaved changes in this window are not included.';
     root.querySelector('.kp-selection').append(button);
-    const exportInfo=document.createElement('p');exportInfo.className='kp-help';
-    exportInfo.textContent='DM backup includes the saved character and its complete private dossier. Save requests first to include them.';
-    root.querySelector('.kp-selection').after(exportInfo);
     button.addEventListener('click',async()=>{
       button.disabled=true;
       try {
@@ -120,28 +123,41 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     });
     if(context.snapshot) {
       const actor=game.actors.get(context.snapshot.id),active=transactionStore(actor).active;
-      if(this.states.get(actor.id)?.error){const panel=root.querySelector('.kp-player-panel');const nav=document.createElement('div');nav.className='kp-screen-nav';nav.innerHTML='<button type="button" data-screen-tab="summary">Summary</button>';panel.prepend(nav);this.screen='maintenance';}
+      if(this.states.get(actor.id)?.error){const panel=root.querySelector('.kp-player-panel');const nav=document.createElement('div');nav.className='kp-screen-nav';nav.innerHTML='<button type="button" data-screen-tab="summary">Summary</button>';panel.prepend(nav);this.screen='summary';this.managerMode='maintenance';}
       this.attachCharacteristics(root,actor,context.snapshot);
       this.attachManagerMaintenance(root,actor);
       const actions=document.createElement('div');actions.className='kp-dm-update';
       actions.innerHTML=`<button type="button" data-apply>${active?'Resume interrupted update':'Apply progression to sheet'}</button><label><input type="checkbox" data-export-after ${this.exportAfter?'checked':''}> Export after update</label><p data-apply-status></p>`;
       const summary=root.querySelector('[data-screen=summary]');
+      const options=document.createElement('details');
+      options.innerHTML='<summary>Backup and distribution options</summary>';
+      const reloadHome=reload?.parentElement;
+      options.append(button,actions.querySelector('[data-export-after]').closest('label'));
+      const cancel=summary.querySelector('[data-cancel-character-round]');
+      if(cancel)options.append(cancel);
+      actions.append(options);
       const validation=document.createElement('section');validation.className='kp-validation';
       summary.prepend(validation,actions);
-      let reviewed=null;
+      let reviewed=null,increase=[];
       const reviewSignature=plan=>JSON.stringify([plan.fingerprint,plan.balances,plan.changes,plan.styleChecks,plan.statChanges,plan.downtimeChanges?.before,plan.downtimeChanges?.changes]);
       const refreshReview=()=>{
         const state=this.states.get(actor.id),snapshot=readPlayerActor(actor,game.user,'gm');
         const pending=transactionStore(actor).active;
         const esc=escapeHTML,heading='<h3>Validation — saved requests</h3>';
-        reviewed=null;actions.querySelector('[data-apply]').disabled=true;
+        reviewed=null;this.reviewedStatChanges=null;actions.querySelector('[data-apply]').disabled=true;
         if(!this.dossierReady||state?.error){validation.innerHTML=heading+'<p>Repair or initialize the dossier in Maintenance.</p>';return;}
         const draft=pending?.plan?.draft??state.draft;
         const rowNames=new Map(snapshot.rows.map(row=>[row.id,row.name]));
         let plan=pending?.plan??null,error='';
         if(state.dirty)error='Save or reload the draft before applying. The preview below contains your unsaved edits.';
         else if(this.downtimeEditor?.dirty)error='Save the private downtime editor before applying.';
-        else try{plan??=progressionPlan(actor);}catch(reason){error=reason.message;}
+        else try{
+          if(!plan){
+            plan=progressionPlan(actor);
+            increase=increase.filter(key=>plan.statOptions.some(row=>row.key===key));
+            if(increase.length)plan=progressionPlan(actor,game.user,increase);
+          }
+        }catch(reason){error=reason.message;}
         const selected=draft.entries.filter(entry=>entry.xp||entry.tp);
         const amounts=availableAmounts(draft);
         const used=plan?.balances.used??{xp:selected.reduce((n,e)=>n+e.xp,0),tp:selected.reduce((n,e)=>n+e.tp,0),dp:(draft.downtime?.requests??[]).reduce((n,e)=>n+e.dp,0)};
@@ -153,19 +169,42 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           return `<li>${esc(rowNames.get(change.id)??change.name)} · ${esc(before??'—')}% → ${esc(change.rawAfter)}%${full===null?'':` raw · ${esc(full)}% full after`}${change.before.hasExperience&&!change.after.hasExperience?' · clears Exp. Tick':''}</li>`;
         });
         const seasons=(draft.seasons??[]).map(reward=>`<li>${esc(reward.season)} · ${esc(reward.choice==='tp'?'2 TP':reward.choice==='stat'?'1 tick → '+trainingStats[reward.stat]:'Choice pending')}</li>`);
-        const ticks=(plan?.statChanges??[]).map(change=>`<li>${esc(trainingStats[change.key]??change.key)} · ${change.before.ticks} → ${change.after.ticks} ticks</li>`);
+        const ticks=(plan?.statChanges??[]).map(change=>`<li>${esc(trainingStats[change.key]??change.key)} · ${change.before.ticks} → ${change.after.ticks} ticks${change.spent?` · ${change.before.value} → ${change.after.value} (+1, spends ${change.spent})`:''}</li>`);
+        const statChoices=!pending&&!error&&plan?.statOptions.length?`<fieldset><legend>Spend characteristic ticks</legend><p>Choose any increases to apply after XP/TP. Available ticks include this distribution’s seasonal rewards. Derived skill modifiers may change.</p>${plan.statOptions.map(row=>`<label class="kp-stat-choice"><input type="checkbox" data-review-increase="${row.key}" ${increase.includes(row.key)?'checked':''}> ${row.label} ${row.value} → ${row.value+1} · ${row.cost} of ${row.ticks} ticks</label>`).join('')}</fieldset>`:'';
         const downtime=(draft.downtime?.requests??[]).map(request=>{
           const activity=plan?.downtimeChanges?.after.find(row=>row.id===request.id),status=activity?.status??draft.downtime.activities.find(row=>row.id===request.id)?.status??'open';
           return `<li><strong>${esc(request.title)}</strong> · ${request.dp} DP · ${esc(downtimeStatuses[status])}${request.trainingSkill?' · Training: '+esc(request.trainingSkill.name):''}<br>${esc(request.description)}</li>`;
         });
         const list=(name,rows)=>`<h4>${name}</h4>${rows.length?'<ul>'+rows.join('')+'</ul>':'<p>None.</p>'}`;
-        validation.innerHTML=heading+(error?`<p class="kp-help">${esc(error)}</p>`:'')+`<table><thead><tr><th>Resource</th><th>Available</th><th>Allocated</th><th>Remaining</th></tr></thead><tbody>${['xp','tp','dp'].map(key=>`<tr><th>${key.toUpperCase()}</th><td>${esc(amounts[key]??'—')}</td><td>${esc(used[key])}</td><td>${esc(amounts[key]==null?'—':amounts[key]-used[key])}</td></tr>`).join('')}</tbody></table>`+list('Skill, rune and passion choices',items)+list('Changes to sheet',effects)+list('Seasonal rewards',seasons)+list('Characteristic changes',ticks)+list('Downtime requests',downtime);
-        if(plan&&!error){reviewed=reviewSignature(plan);actions.querySelector('[data-apply]').disabled=false;}
+        validation.innerHTML=heading+(error?`<p class="kp-help">${esc(error)}</p>`:'')+`<table><thead><tr><th>Resource</th><th>Available</th><th>Allocated</th><th>Remaining</th></tr></thead><tbody>${['xp','tp','dp'].map(key=>`<tr><th>${key.toUpperCase()}</th><td>${esc(amounts[key]??'—')}</td><td>${esc(used[key])}</td><td>${esc(amounts[key]==null?'—':amounts[key]-used[key])}</td></tr>`).join('')}</tbody></table>`+list('Skill, rune and passion choices',items)+list('Changes to sheet',effects)+list('Seasonal rewards',seasons)+statChoices+list('Characteristic changes',ticks)+list('Downtime requests',downtime);
+        if(plan&&!error){
+          reviewed=reviewSignature(plan);this.reviewedStatChanges=plan.statChanges;
+          actions.querySelector('[data-apply]').disabled=false;
+        }
       };
-      for(const tab of root.querySelectorAll('[data-screen-tab=summary]'))tab.addEventListener('click',refreshReview);
+      validation.addEventListener('change',event=>{
+        const key=event.target.dataset.reviewIncrease;
+        if(!key)return;
+        increase=[...validation.querySelectorAll('[data-review-increase]:checked')].map(input=>input.dataset.reviewIncrease);
+        this.updateMarkdownSummary?.();
+        validation.querySelector(`[data-review-increase="${key}"]`)?.focus();
+      });
+      const updateActions=()=>{
+        const state=this.states.get(actor.id),beingReviewed=this.screen==='summary';
+        const controls=root.querySelector('[data-save-actions]');
+        if(controls)controls.hidden=beingReviewed&&!state?.dirty;
+        if(reload){
+          if(beingReviewed)options.append(reload);
+          else if(reloadHome)reloadHome.append(reload);
+          reload.hidden=beingReviewed&&!state?.dirty;
+        }
+        actions.querySelector('[data-apply]').hidden=Boolean(state?.dirty)||Boolean(this.downtimeEditor?.dirty);
+        if(beingReviewed)refreshReview();
+      };
+      for(const tab of root.querySelectorAll('[data-screen-tab]'))tab.addEventListener('click',updateActions);
       const updateMarkdown=this.updateMarkdownSummary;
-      this.updateMarkdownSummary=()=>{updateMarkdown?.();if(this.screen==='summary')refreshReview();};
-      if(this.screen==='summary')refreshReview();
+      this.updateMarkdownSummary=()=>{updateActions();updateMarkdown?.();};
+      updateActions();
       actions.querySelector('[data-export-after]').addEventListener('change',event=>{this.exportAfter=event.target.checked;});
       actions.querySelector('[data-apply]').addEventListener('click',async()=>{
         const controls=[...root.querySelectorAll('input,select,button')],disabled=controls.map(control=>control.disabled);
@@ -176,19 +215,20 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           const state=this.states.get(actor.id),pending=transactionStore(actor).active;
           if(this.downtimeEditor?.dirty)throw new Error('Save private downtime details first.');
           if(state.dirty)throw new Error('Save the distribution, or reload the saved request, before applying progression.');
-          const plan=pending?.plan??progressionPlan(actor);
-          if(reviewed!==reviewSignature(plan))throw new Error('The saved choices changed. Reload the request and review Summary again.');
+          const plan=pending?.plan??progressionPlan(actor,game.user,increase);
+          const signature=reviewSignature(plan);
+          if(reviewed!==signature)throw new Error('The saved choices changed. Reload the request and review Summary again.');
           const lastExport=this.lastExports.get(actor.uuid);
           const confirmed=await foundry.applications.api.DialogV2.confirm({
             window:{title:pending?'Resume character update':'Apply character progression'},
-            content:`<p><strong>Have you exported a backup of ${escapeHTML(actor.name)} before this update?</strong></p><p>${lastExport?`Last export requested in this window: ${escapeHTML(lastExport.filename)}. Check that the file was downloaded.`:'No export has been requested in this window. Cancel and use Export character (JSON) if needed.'}</p><p>${plan.changes.length} entries and ${(plan.statChanges??[]).reduce((sum,change)=>sum+change.after.ticks-change.before.ticks,0)} characteristic ticks will be checked/updated. Allocated: XP ${plan.balances.used.xp}, TP ${plan.balances.used.tp}, DP ${plan.balances.used.dp}.</p><p><strong>Unused points: XP ${plan.balances.remaining.xp}, TP ${plan.balances.remaining.tp}, DP ${plan.balances.remaining.dp}.</strong> All three budgets will be reset to zero after success; unused points are archived, not carried over. Downtime investments will be applied and retained in the activity history.</p><p>The saved wishes and seasonal rewards will be cleared only after verification. ${this.exportAfter?'A timestamped export will be requested after success.':''}</p>`,
+            content:`<p><strong>Have you exported a backup of ${escapeHTML(actor.name)} before this update?</strong></p><p>${lastExport?`Last export requested in this window: ${escapeHTML(lastExport.filename)}. Check that the file was downloaded.`:'No export has been requested in this window. Cancel and use Export character (JSON) if needed.'}</p><p>${plan.changes.length} entries to update. Allocated: XP ${plan.balances.used.xp}, TP ${plan.balances.used.tp}, DP ${plan.balances.used.dp}.</p>${(plan.statChanges??[]).filter(change=>change.spent).map(change=>`<p>${trainingStats[change.key]} ${change.before.value} → ${change.after.value} · spends ${change.spent} ticks · ${change.after.ticks} left.</p>`).join('')}<p><strong>Unused points: XP ${plan.balances.remaining.xp}, TP ${plan.balances.remaining.tp}, DP ${plan.balances.remaining.dp}.</strong> All three budgets will be reset to zero after success. Downtime investments will be retained in the activity history.</p><p>The saved wishes and seasonal rewards will be cleared only after verification. ${this.exportAfter?'A timestamped export will be requested after success.':''}</p>`,
             yes:{label:pending?'Resume update':'Apply update',icon:'fas fa-check'},
             no:{label:'Cancel',icon:'fas fa-times',default:true}
           });
           if(confirmed!==true)return;
-          const current=transactionStore(actor).active?.plan??progressionPlan(actor);
-          if(reviewSignature(current)!==reviewed)throw new Error('The saved choices changed during confirmation. Review Summary again.');
-          await applyProgression(actor,game.user,plan.fingerprint);
+          const current=transactionStore(actor).active?.plan??progressionPlan(actor,game.user,increase);
+          if(reviewSignature(current)!==signature)throw new Error('The saved choices changed during confirmation. Review Summary again.');
+          await applyProgression(actor,game.user,plan.fingerprint,{increase:plan.statChanges?.filter(change=>change.spent).map(change=>change.key),expectedStats:plan.statChanges});
           ui.notifications.info('Progression and downtime applied and verified. All activities saved in the DM compendium. Points and wishes cleared.');
           this.loadState(readPlayerActor(actor,game.user,'gm'));
           if(this.exportAfter) {
@@ -200,7 +240,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           ui.notifications.error(error.message);
           actions.querySelector('[data-apply-status]').textContent=error.message;
           if(transactionStore(actor).active)actions.querySelector('[data-apply]').textContent='Resume interrupted update';
-        } finally {controls.forEach((control,index)=>{control.disabled=disabled[index];});}
+        } finally {controls.forEach((control,index)=>{control.disabled=disabled[index];});updateActions();}
       });
     }
     await attachTeamManager(this,root);
@@ -226,7 +266,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           await convertTrainingDP(actor,id,dp,plan);
           this.loadState(readPlayerActor(actor,game.user,'gm'));await this.refresh();
           ui.notifications.info(`${dp} DP converted to ${dp} TP. Reload PC notes before allocating them.`);
-        }catch(error){form.querySelector('[data-conversion-error]').textContent=error.message;ui.notifications.error(error.message);if(dmDossiers.get(actor.uuid)?.data.downtimePending||actor.flags?.world?.companionManager?.active){this.screen='maintenance';await this.refresh();}}
+        }catch(error){form.querySelector('[data-conversion-error]').textContent=error.message;ui.notifications.error(error.message);if(dmDossiers.get(actor.uuid)?.data.downtimePending||actor.flags?.world?.companionManager?.active){this.managerMode='maintenance';await this.refresh();}}
         finally{controls.forEach((control,index)=>control.disabled=disabled[index]);}
       };
     }catch(error){ui.notifications.error(error.message);}
@@ -270,14 +310,10 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       summary.textContent='The saved request needs attention. Open Maintenance to repair it.';
       panel.append(summary);
     }
-    const maintenance=document.createElement('section');maintenance.dataset.screen='maintenance';maintenance.className='kp-screen';panel.append(maintenance);
-    const tab=document.createElement('button');tab.type='button';tab.dataset.screenTab='maintenance';tab.textContent='Maintenance';nav.append(tab);
+    const maintenance=document.createElement('section');maintenance.dataset.screen='maintenance';maintenance.className='kp-screen';root.insertBefore(maintenance,root.querySelector('footer'));
     const show=()=>{
-      const current=this.screen;
-      maintenance.hidden=current!=='maintenance';
-      if(current==='maintenance')for(const section of panel.querySelectorAll('[data-screen]:not([data-screen=maintenance])'))section.hidden=true;
-      else if(this.states.get(actor.id)?.error)summary.hidden=current!=='summary';
-      for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.screenTab===current));
+      for(const section of panel.querySelectorAll('[data-screen]'))section.hidden=section.dataset.screen!==this.screen;
+      for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.screenTab===this.screen));
     };
     for(const button of nav.children)button.addEventListener('click',()=>{this.screen=button.dataset.screenTab;show();});
     show();
@@ -356,17 +392,34 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     // Compendium storage is mandatory for native operations in the current UI.
     if(!ready)for(const control of root.querySelectorAll('[data-save],[data-export],[data-save-training-settings],[data-initial-dex],[data-species-maximum],[data-save-characteristic-ticks],[data-collect-characteristic-ticks],[data-apply-characteristics]'))control.disabled=true;
     this.dossierReady=Boolean(ready);attachReferenceManager(this,maintenance,actor,Boolean(ready));
+    const fold=(label,key,...nodes)=>{
+      const details=document.createElement('details');details.dataset.maintenanceGroup=key;
+      const heading=document.createElement('summary');heading.textContent=label;details.append(heading,...nodes.filter(Boolean));
+      details.open=this.maintenanceGroups?.has(key)??false;
+      details.ontoggle=()=>{this.maintenanceGroups??=new Set();if(details.open)this.maintenanceGroups.add(key);else this.maintenanceGroups.delete(key);};
+      maintenance.append(details);
+      return details;
+    };
+    const buttons=management.querySelector('.kp-actions');
+    const pending=buttons.querySelector('[data-resume-sync],[data-resume-downtime],[data-resume-characteristics]')||maintenance.querySelector('[data-resume-reference]');
+    const primary=pending?(buttons.contains(pending)?pending:null):ready?buttons.querySelector('[data-open-dossier]'):linked?null:buttons.querySelector('[data-initialize-dossier]');
+    const compendium=fold('Compendium','compendium',...Array.from(buttons.children).filter(control=>control!==primary&&control!==pending));
+    const recovery=management.querySelector('details');
+    const backups=fold('Backups & restore','backups',maintenance.querySelector('.kp-reference-manager'),recovery);
+    if((!ready&&linked)||pending?.dataset.resumeReference!==undefined)backups.open=true;
+    if(!ready&&linked&&recovery)recovery.open=true;
+    if(!ready&&linked&&this.dossierError?.includes('permissions'))compendium.open=true;
     if(ready){
       const log=document.createElement('section'),existing=playerLogDocuments(actor)[0];
       log.innerHTML=`<h3>Player logbook access</h3><p>Choose who may read this character’s tick balances and published downtime results. Only explicit character Owners are eligible. The logbook does not include private notes or the private dossier.</p><fieldset><legend>Readers (read only)</legend>${eligiblePlayerLogUsers(actor).map(user=>`<label><input type="checkbox" value="${escapeHTML(user.id)}" ${existing?.ownership?.[user.id]===2?'checked':''}> ${escapeHTML(user.name??user.id)}</label><br>`).join('')||'<p>No explicit player Owners. Assign character ownership first.</p>'}</fieldset><button type="button" data-publish-player-log>Save access / publish logbook</button>`;
-      maintenance.append(log);
+      fold('Player access','player-access',log);
       log.querySelector('button').onclick=()=>execute(async()=>{
         const recipients=Array.from(log.querySelectorAll('input:checked'),input=>input.value);
         await publishPlayerLog(actor,{recipients});
         ui.notifications.info('Player logbook published with the selected read-only access.');
       });
     }
-    for(const id of ['summary','characteristics','progression','training','downtime','maintenance']){const ordered=nav.querySelector(`[data-screen-tab="${id}"]`);if(ordered)nav.append(ordered);}
+    for(const id of ['summary','characteristics','progression','training','downtime']){const ordered=nav.querySelector(`[data-screen-tab="${id}"]`);if(ordered)nav.append(ordered);}
   }
   attachCharacteristics(root,actor,snapshot) {
     const state=this.states.get(actor.id);

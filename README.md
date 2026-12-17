@@ -10,7 +10,7 @@ Configuration prise en charge : **Foundry VTT 14.367 / rqg 6.1.1**. Interface en
 
 ## Installation
 
-Après publication de la première Release, installer avec ce manifeste :
+Utiliser le manifeste de la version stable pour installer le module ou le mettre à jour :
 
 https://github.com/FranckyGtH/rq-compagnon-manager/releases/latest/download/module.json
 
@@ -26,7 +26,7 @@ Le module conserve l'identifiant `companion-manager` pour reprendre les installa
 - Dossiers MJ privés, sauvegardes FIFO, export JSON et resynchronisation.
 - Résumé Markdown pour Obsidian.
 
-Documentation : [guide](docs/guide.md), [installation](docs/installation.md), [notes de version](docs/release-v0.18.6.md).
+Documentation : [guide](docs/guide.md), [installation](docs/installation.md), [notes de version](docs/release-v0.18.9.md).
 
 ## Développement
 
@@ -44,7 +44,7 @@ Pour utiliser un navigateur déjà installé pendant les tests : `RQ_TEST_BROWSE
 
 ## Versions
 
-La publication d'un tag correspondant à la version de package.json lance les contrôles et publie les fichiers de la Release si ceux-ci réussissent. Pour la version courante : `v0.18.6`.
+La publication d'un tag correspondant à la version de package.json lance les contrôles et publie les fichiers de la Release si ceux-ci réussissent. Version courante `v0.18.9`.
 
 Avant une prochaine version, mettre à jour package.json, les versions des générateurs et de package-main.mjs, les tests du paquet et les notes de version utilisées par le workflow. Vérifier le cycle complet dans Foundry avant de publier une version stable.
 

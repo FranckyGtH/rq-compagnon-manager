@@ -11,7 +11,7 @@ import { sharedDowntimeActivities } from './downtime-dm.mjs';
 const referenceCopy=value=>JSON.parse(JSON.stringify(value));
 const referenceBusy=new Set();
 const freeReferencePages=['Downtime — DM','Private notes'];
-const privateReferenceKeys=['progression','downtime','migration','synchronization'];
+const privateReferenceKeys=['progression','downtime','migration','synchronization','distributionCancellations'];
 function referenceCanonical(value) {
   if(Array.isArray(value))return value.map(referenceCanonical);
   if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).filter(key=>key!=='_stats').sort().map(key=>[key,referenceCanonical(value[key])]));

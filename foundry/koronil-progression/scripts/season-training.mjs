@@ -53,7 +53,7 @@ export function seasonalCharacteristicChanges(draft,snapshot) {
 }
 // The report covers characteristic operations since the preceding distribution.
 // In applied mode it also includes operations performed after that distribution.
-export function managerProgressionMarkdown(draft,snapshot,store,applied=false,downtime=null) {
+export function managerProgressionMarkdown(draft,snapshot,store,applied=false,downtime=null,reviewedStats=null) {
   const history=store?.history??[],tx=history.at(-1);
   if(applied&&!tx)return '';
   const boundary=(applied?history.at(-2):tx)?.completedAt??'';
@@ -61,7 +61,7 @@ export function managerProgressionMarkdown(draft,snapshot,store,applied=false,do
   if(applied)events.push({at:tx.completedAt,changes:tx.plan.statChanges??seasonalCharacteristicChanges(tx.plan.draft,snapshot)});
   events.sort((a,b)=>a.at.localeCompare(b.at));
   const changes=events.flatMap(event=>event.changes);
-  if(!applied)changes.push(...seasonalCharacteristicChanges(draft,snapshot));
+  if(!applied)changes.push(...(reviewedStats??seasonalCharacteristicChanges(draft,snapshot)));
   const reportDraft=applied?{...tx.plan.draft,downtime:{...tx.plan.draft.downtime,activities:tx.plan.downtimeChanges?.after??tx.plan.draft.downtime?.activities??[]}}:draft;
   const conversions=(downtime?.activities??[]).flatMap(activity=>activity.history.filter(event=>event.kind==='trainingConversion'&&(!boundary||event.at>boundary)).map(event=>({...event,title:activity.title,status:activity.status}))).sort((a,b)=>a.at.localeCompare(b.at));
   return progressionMarkdown(reportDraft,snapshot,changes,conversions);

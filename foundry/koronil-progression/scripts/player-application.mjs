@@ -19,7 +19,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.actorId=actorId; this.states=new Map();
     this.filters={type:'skill',category:'',search:'',ticksOnly:false,sort:'category'};
   }
-  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.6`; }
+  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.9`; }
   loadState(snapshot) {
     try {
       const loaded=readReadableDistribution(game.actors.get(snapshot.id).system?.background?.biography,snapshot);
@@ -58,11 +58,24 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.tableObservers?.forEach(observer=>observer.disconnect());
     this.tableObservers=[];
     const root=document.createElement('div'); root.className='kp-content';
-    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.6</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><span class="kp-badge">Requests only</span></div>
+    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.9</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><span class="kp-badge">Requests only</span></div>
       <div class="kp-selection"><label>Character<select data-actor>${actors.map(actor=>`<option value="${esc(actor.id)}" ${actor.id===this.actorId?'selected':''}>${esc(actor.name)}</option>`).join('')||'<option>No accessible character</option>'}</select></label><button type="button" data-refresh>Refresh sheet</button></div>
-      <footer>v0.18.6 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
-    root.querySelector('[data-actor]').addEventListener('change',event=>{this.actorId=event.target.value;this.filters.category='';void this.refresh();});
-    root.querySelector('[data-refresh]').addEventListener('click',()=>void this.refresh());
+      <footer>v0.18.9 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
+    const discard=async()=>!root.querySelector('[data-request-form]')&&!this.states.get(this.actorId)?.dirty||await foundry.applications.api.DialogV2.confirm({window:{title:'Discard unsaved changes?'},content:'<p>Changes you have not saved, including open downtime forms, will be lost.</p>',yes:{label:'Discard changes'},no:{label:'Keep editing',default:true}})===true;
+    root.querySelector('[data-actor]').addEventListener('change',async event=>{
+      const select=event.target,target=select.value;
+      if(this.role==='player'&&root.querySelector('[data-request-form]')&&!await discard()){select.value=this.actorId;return;}
+      this.actorId=target;this.filters.category='';void this.refresh();
+    });
+    const refresh=root.querySelector('[data-refresh]');
+    if(this.role==='player')refresh.textContent='Refresh';
+    refresh.addEventListener('click',async()=>{
+      if(this.role==='player'){
+        if(!await discard())return;
+        if(snapshot)this.loadState(readPlayerActor(game.actors.get(this.actorId),game.user,this.role));
+      }
+      void this.refresh();
+    });
     if(!snapshot) return root;
     const state=this.states.get(snapshot.id),actor=game.actors.get(snapshot.id);
     const panel=document.createElement('div'); panel.className='kp-player-panel';
@@ -78,14 +91,32 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       <div class="kp-filters"><label>Type<select data-type><option value="skill">Skills (${snapshot.counts.skill})</option><option value="passion">Passions (${snapshot.counts.passion})</option><option value="rune">Runes (${snapshot.counts.rune})</option></select></label>
       <label>Category<select data-category></select></label><label>Sort<select data-sort><option value="category">Category / name</option><option value="full-asc">Full value: low to high</option><option value="full-desc">Full value: high to low</option></select></label>
       <label>Search<input type="search" data-search placeholder="Name or category" value="${esc(this.filters.search)}"></label><label><input type="checkbox" data-ticks-only ${this.filters.ticksOnly?'checked':''}> Exp. Tick only</label></div>
-      <p data-count></p><div class="kp-table-wrap kp-browser"><table><thead><tr><th>Name</th><th>Category</th><th>Raw</th><th>Full</th><th>Exp. Tick</th><th>Learning Mode</th><th></th></tr></thead><tbody data-browser></tbody></table></div>
+      <p data-count></p><div class="kp-table-wrap kp-browser"><table><thead><tr><th>Name</th><th>Category</th><th>Raw</th><th>Full</th><th>Exp. Tick</th><th>Learning Mode</th>${this.role==='gm'?'<th></th>':'<th>XP</th><th>TP</th>'}</tr></thead><tbody data-browser></tbody></table></div>
       <p class="kp-help">New value shows the full value; hover for raw. Linked runes are selected together. Combat Styles include all their skills: allocate points to the style to synchronize full values and clear all member ticks. Use the Downtime screen to propose DP investments.</p>
       <div class="kp-selected-heading"><h3>Selected entries</h3><button type="button" data-clear-all>Clear all</button></div><div class="kp-table-wrap kp-allocations"><table><thead><tr><th>Name</th><th>Raw</th><th>Full</th><th>Exp. Tick</th><th>Learning Mode</th><th>XP</th><th>TP</th><th>New value</th><th>Direction</th><th></th></tr></thead><tbody data-entries></tbody></table></div>
-      <p data-state aria-live="polite"></p><div class="kp-actions"><button type="button" data-save>Save request to notes</button><button type="button" data-reload>Reload notes (discard draft)</button></div>`;
+      <p data-state aria-live="polite"></p><div class="kp-actions" data-save-actions><button type="button" data-save>${this.role==='gm'?'Save changes':'Save requests'}</button>${this.role==='gm'?'<button type="button" data-reload>Reload notes (discard draft)</button>':''}</div>`;
     const percent=value=>Number.isFinite(value)?`${value} %`:'—';
     const current=()=>readPlayerActor(actor,game.user,this.role);
     const canSave=()=>canSaveNotes(actor,game.user,this.role);
+    const syncAllocations=(fresh,available,used)=>{
+      const byId=new Map(fresh.rows.map(row=>[row.id,row]));
+      const entries=new Map(state.draft.entries.map(entry=>[entry.itemId,entry]));
+      const dpSkills=new Set((state.draft.downtime?.requests??[]).flatMap(request=>request.trainingSkill?[...trainingFootprint(request.trainingSkill.itemId,fresh)]:[]));
+      for(const input of panel.querySelectorAll('[data-allocate],[data-browser-allocate]')){
+        const resource=input.dataset.allocate??input.dataset.browserAllocate;
+        const id=input.dataset.item??input.closest('[data-entry]').dataset.entry;
+        const entry=entries.get(id),row=byId.get(id);
+        const allowed=row&&allocationOptions(row)[resource];
+        const legacy=entry&&(![0,1].includes(entry.xp)||![0,1].includes(entry.tp));
+        const exhausted=!Number.isSafeInteger(available[resource])||used[resource]>=available[resource];
+        const dpTraining=resource==='tp'&&[...trainingFootprint(id,fresh)].some(id=>dpSkills.has(id));
+        input.checked=Boolean(entry?.[resource]);
+        input.disabled=Boolean(legacy||!input.checked&&(!allowed||dpTraining||exhausted));
+        input.title=input.checked?'Remove allocation':dpTraining?'Already trained with Training DP':!allowed?(resource==='xp'?'XP unavailable':'Training unavailable'):exhausted?'No points remaining':`Allocate one ${resource.toUpperCase()}`;
+      }
+    };
     const updateSummary=()=>{
+      const fresh=current();
       const available=availableAmounts(state.draft);
       // PC controls show the actual available total. The GM base budgets stay
       // separate in the draft, so seasonal choices cannot alter the assignment.
@@ -99,32 +130,23 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       const errorPanel=panel.querySelector('[data-error]');let valid=true;
       try {
         if(this.role==='gm')panel.querySelectorAll('[data-budget]').forEach(input=>parseQuantity(input.value));
-        validatePlayerDraft(state.draft,current());
-        if(this.role!=='gm')validateSeasonTraining(state.draft,current(),{requireChoices:true});
+        validatePlayerDraft(state.draft,fresh);
+        if(this.role!=='gm')validateSeasonTraining(state.draft,fresh,{requireChoices:true});
         errorPanel.hidden=true;errorPanel.textContent='';
       } catch(error) {valid=false;errorPanel.hidden=false;errorPanel.textContent=error.message;}
       let preview=new Map();
-      try{preview=projectedValues(state.draft,current());}catch{/* Validation above explains the unavailable preview. */}
+      try{preview=projectedValues(state.draft,fresh);}catch{/* Validation above explains the unavailable preview. */}
       for(const target of panel.querySelectorAll('[data-training-target]')) {
         const request=state.draft.downtime?.requests.find(request=>request.id===target.closest('[data-activity]').dataset.activity);
         if(request?.trainingSkill){const value=preview.get(request.trainingSkill.itemId);target.innerHTML=`<strong>${esc(request.trainingSkill.name)}</strong> · 1 DP → 1 TP applied to this skill · New full: ${percent(value?.full)} · New raw: ${percent(value?.raw)}`;}
       }
       panel.querySelectorAll('[data-entry]').forEach(tr=>{
         const entry=state.draft.entries.find(entry=>entry.itemId===tr.dataset.entry);
-        const row=current().rows.find(row=>row.id===entry.itemId);
-        const allowed=row?allocationOptions(row):{xp:false,tp:false};
         const value=preview.get(entry.itemId),cell=tr.querySelector('[data-new-value]');
         cell.textContent=percent(value?.full);
         cell.title=value?`New raw: ${percent(value.raw)}`:'Preview unavailable';
-        const legacy=![0,1].includes(entry.xp)||![0,1].includes(entry.tp);
-        tr.querySelectorAll('[data-allocate]').forEach(input=>{
-          const resource=input.dataset.allocate,budget=available[resource];
-          const exhausted=!Number.isSafeInteger(budget)||used[resource]>=budget;
-          const dpTraining=resource==='tp'&&(state.draft.downtime?.requests??[]).some(request=>request.trainingSkill&&[...trainingFootprint(request.trainingSkill.itemId,snapshot)].some(id=>trainingFootprint(entry.itemId,snapshot).has(id)));
-          input.disabled=legacy||!allowed[resource]||dpTraining||(!entry[resource]&&exhausted);
-          input.title=dpTraining?'Already trained with Training DP':!allowed[resource]?(resource==='xp'?'XP unavailable':'Training unavailable'):!entry[resource]&&exhausted?'No points remaining':`Allocate one ${resource.toUpperCase()}`;
-        });
       });
+      syncAllocations(fresh,available,used);
       panel.querySelector('[data-save]').disabled=!valid||!canSave()||(this.role!=='gm'&&state.origin!=='GM declaration');
       panel.querySelector('[data-clear-all]').disabled=state.draft.entries.length===0;
       const bonus=panel.querySelector('[data-season-bonus]');if(bonus)bonus.textContent=`Season bonus: +${seasonalTP(state.draft)} TP · Total available: ${available.tp??'—'}`;
@@ -146,7 +168,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
           <td><input type="checkbox" data-allocate="xp" aria-label="XP ${esc(entry.name)}" ${entry.xp?'checked':''} ${!allowed.xp||legacy?'disabled':''} title="${allowed.xp?'Allocate one XP':'XP unavailable'}"></td>
           <td><input type="checkbox" data-allocate="tp" aria-label="TP ${esc(entry.name)}" ${entry.tp?'checked':''} ${!allowed.tp||legacy?'disabled':''} title="${allowed.tp?'Allocate one TP':'Training unavailable'}"></td>
           <td data-new-value>—</td><td>${entry.type==='skill'?'Increase':`<select data-direction aria-label="Direction ${esc(entry.name)}"><option value="add" ${entry.direction==='add'?'selected':''}>Increase</option><option value="subtract" ${entry.direction==='subtract'?'selected':''}>Decrease</option></select>`}</td><td><button type="button" data-remove>${(snapshot.pairs??[]).some(pair=>pair.includes(entry.itemId))?'Remove pair':'Remove'}</button></td></tr>`;
-      }).join('')||'<tr><td colspan="10" class="kp-empty">Select entries from the list above.</td></tr>';
+      }).join('')||`<tr><td colspan="10" class="kp-empty">${this.role==='gm'?'Select entries':'Check XP or TP'} in the list above.</td></tr>`;
       panel.querySelectorAll('[data-entry]').forEach(tr=>{
         const entry=state.draft.entries.find(entry=>entry.itemId===tr.dataset.entry);
         tr.querySelectorAll('[data-allocate]').forEach(input=>input.addEventListener('change',()=>{
@@ -162,30 +184,51 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       });
       updateSummary();
     };
+    const addGroup=(row,fresh)=>{
+      const additions=selectionGroup(fresh,row.id).filter(id=>!state.draft.entries.some(entry=>entry.itemId===id)).map(id=>{
+        const member=fresh.rows.find(candidate=>candidate.id===id);
+        if(!member)throw new Error('A linked entry is no longer accessible.');
+        return {itemId:member.id,name:member.name,type:member.type,xp:0,tp:0,direction:'add',start:baseline(member)};
+      });
+      state.draft.entries.push(...additions);
+    };
     const renderBrowser=()=>{
-      const rows=filterRows(current().rows,this.filters);
+      const fresh=current(),rows=filterRows(fresh.rows,this.filters);
       panel.querySelector('[data-count]').textContent=`${rows.length} entries shown · ${this.filters.sort==='full-asc'?'Full value: low to high':this.filters.sort==='full-desc'?'Full value: high to low':'sorted by category, then name'}`;
       panel.querySelector('[data-browser]').innerHTML=rows.map(row=>{
         const selected=state.draft.entries.some(entry=>entry.itemId===row.id);
         const allowed=allocationOptions(row);
         const partnerId=(snapshot.pairs??[]).find(pair=>pair.includes(row.id))?.find(id=>id!==row.id);
-        const partner=current().rows.find(r=>r.id===partnerId),partnerCan=partner?allocationOptions(partner):{xp:false,tp:false};
-        return `<tr><td>${esc(row.name)}</td><td>${esc(row.categoryLabel)}</td><td>${percent(row.raw)}</td><td>${percent(row.effective)}</td><td>${row.tick?'✓':'—'}</td><td title="${esc(modeTitle(row))}">${learningMode(row)}</td><td><button type="button" data-add="${esc(row.id)}" ${selected||!allowed.xp&&!allowed.tp&&!partnerCan.xp&&!partnerCan.tp?'disabled':''}>${selected?'Selected':partner?'Add pair':'Add'}</button></td></tr>`;
-      }).join('')||'<tr><td colspan="7" class="kp-empty">No matching entries.</td></tr>';
+        const partner=fresh.rows.find(r=>r.id===partnerId),partnerCan=partner?allocationOptions(partner):{xp:false,tp:false};
+        const controls=this.role==='gm'?`<td><button type="button" data-add="${esc(row.id)}" ${selected||!allowed.xp&&!allowed.tp&&!partnerCan.xp&&!partnerCan.tp?'disabled':''}>${selected?'Selected':partner?'Add pair':'Add'}</button></td>`
+          :['xp','tp'].map(resource=>`<td><input type="checkbox" data-browser-allocate="${resource}" data-item="${esc(row.id)}" aria-label="Allocate ${resource.toUpperCase()} to ${esc(row.name)}"></td>`).join('');
+        return `<tr><td>${esc(row.name)}</td><td>${esc(row.categoryLabel)}</td><td>${percent(row.raw)}</td><td>${percent(row.effective)}</td><td>${row.tick?'✓':'—'}</td><td title="${esc(modeTitle(row))}">${learningMode(row)}</td>${controls}</tr>`;
+      }).join('')||`<tr><td colspan="${this.role==='gm'?7:8}" class="kp-empty">No matching entries.</td></tr>`;
       panel.querySelectorAll('[data-add]').forEach(button=>button.addEventListener('click',()=>{
         try {
-          const row=current().rows.find(row=>row.id===button.dataset.add);
+          const fresh=current(),row=fresh.rows.find(row=>row.id===button.dataset.add);
           if(!row) throw new Error('This entry is no longer accessible.');
           if(state.draft.entries.some(entry=>entry.itemId===row.id)) return;
-          const ids=selectionGroup(snapshot,row.id);
-          for(const id of ids) {
-            if(state.draft.entries.some(entry=>entry.itemId===id))continue;
-            const selected=current().rows.find(row=>row.id===id);
-            state.draft.entries.push({itemId:selected.id,name:selected.name,type:selected.type,xp:0,tp:0,direction:'add',start:baseline(selected)});
-          }
+          addGroup(row,fresh);
           state.dirty=true;renderEntries();renderBrowser();
         } catch(error) {ui.notifications.warn(error.message);}
       }));
+      if(this.role==='player'){
+        panel.querySelectorAll('[data-browser-allocate]').forEach(input=>input.addEventListener('change',()=>{
+          try{
+            const fresh=current(),row=fresh.rows.find(row=>row.id===input.dataset.item),resource=input.dataset.browserAllocate;
+            if(!row)throw new Error('This entry is no longer accessible.');
+            if(input.checked)addGroup(row,fresh);
+            const entry=state.draft.entries.find(entry=>entry.itemId===row.id);
+            if(!entry)return;
+            entry[resource]=input.checked?1:0;
+            state.dirty=true;renderEntries();
+          }catch(error){ui.notifications.warn(error.message);updateSummary();}
+        }));
+        const used={xp:0,tp:0};
+        for(const entry of state.draft.entries){used.xp+=entry.xp;used.tp+=entry.tp;}
+        syncAllocations(fresh,availableAmounts(state.draft),used);
+      }
     };
     const category=panel.querySelector('[data-category]');
     const fillCategories=()=>{
@@ -205,7 +248,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       try {state.draft.amounts[input.dataset.budget]=parseQuantity(input.value);}catch{state.draft.amounts[input.dataset.budget]=null;}
       state.dirty=true;updateSummary();
     }));
-    panel.querySelector('[data-reload]').addEventListener('click',()=>{this.loadState(current());void this.refresh();});
+    panel.querySelector('[data-reload]')?.addEventListener('click',()=>{this.loadState(current());void this.refresh();});
     panel.querySelector('[data-clear-all]').addEventListener('click',async()=>{
       if(state.draft.entries.length===0)return;
       const controls=[...root.querySelectorAll('input,select,button')],disabled=controls.map(input=>input.disabled);
@@ -239,8 +282,13 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
             if(input)state.draft.training[key]=input.value===''?null:Number(input.value);
           }
         }
-        validatePlayerDraft(state.draft,current());
         const draft=JSON.parse(JSON.stringify(state.draft));
+        if(this.role==='player'){
+          const forms=[...panel.querySelectorAll('[data-request-form]')];
+          if(forms.length&&this.screen!=='downtime')panel.querySelector('[data-screen-tab=downtime]').click();
+          for(const form of forms)if(!form.collectManagerDowntime(draft,true))return;
+        }
+        validatePlayerDraft(draft,current());
         controls.forEach(input=>{input.disabled=true;});
         const saved=await saveReadableDistribution(actor,game.user,this.role,draft,state.fingerprint);
         this.states.set(actor.id,{...saved,dirty:false,error:null});
@@ -293,7 +341,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       if(!state.draft.entries.some(entry=>entry.xp||entry.tp)&&!state.draft.seasons.length&&managerState(game.actors.get(snapshot.id)).history?.length)summary.querySelector('[data-summary-source]').value='applied';
       const fillSummary=()=>{
         const store=managerState(game.actors.get(snapshot.id)),tx=store?.history?.at(-1),applied=summary.querySelector('[data-summary-source]').value==='applied';
-        summary.querySelector('[data-markdown]').value=managerProgressionMarkdown(state.draft,snapshot,store,applied,dmDossiers.get(snapshot.uuid)?.data.downtime);
+        summary.querySelector('[data-markdown]').value=managerProgressionMarkdown(state.draft,snapshot,store,applied,dmDossiers.get(snapshot.uuid)?.data.downtime,this.reviewedStatChanges);
         summary.querySelector('[data-summary-status]').textContent=applied?(tx?`Applied ${tx.completedAt}`:'No applied distribution recorded.'):'Preview of the current distribution; changes are pending DM approval.';
       };
       this.updateMarkdownSummary=fillSummary;
@@ -310,7 +358,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       const button=document.createElement('button');button.type='button';button.textContent=labels[id];button.dataset.screenTab=id;nav.append(button);
       button.addEventListener('click',()=>{this.screen=id;if(id==='logbook')renderPlayerLog(screen,game.actors.get(snapshot.id));show();});
     }
-    const show=()=>{for(const [id,screen]of screens)screen.hidden=id!==(this.screen??'progression');for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.screenTab===(this.screen??'progression')));this.updateMarkdownSummary?.();};show();updateSummary();
+    const show=()=>{for(const [id,screen]of screens)screen.hidden=id!==(this.screen??'progression');for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.screenTab===(this.screen??'progression')));if(this.role==='player')panel.querySelector('[data-save-actions]').hidden=this.screen==='logbook';this.updateMarkdownSummary?.();};show();updateSummary();
   }
   fixedTableHeaders(panel) {
     for(const wrapper of panel.querySelectorAll('.kp-table-wrap')) {

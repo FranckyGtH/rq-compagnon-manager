@@ -1,14 +1,14 @@
 import { escapeHTML } from './core.mjs';
 import { initializeDMPack } from './dm-compendium.mjs';
 import { seasons } from './season-training.mjs';
-import { groupActors, listManagerGroups, saveManagerTeam, previewManagerRound, createManagerRound, resumeManagerRound, trackManagerRound, cancelManagerRound } from './team-rounds.mjs';
+import { groupActors, listManagerGroups, saveManagerTeam, previewManagerRound, createManagerRound, resumeManagerRound, trackManagerRound, cancelManagerRound, exportRoundBackup, roundRestorePlan, restoreRoundCharacter } from './team-rounds.mjs';
 
 export async function attachTeamManager(app,root) {
   const esc=escapeHTML,footer=root.querySelector('footer');
   const individual=document.createElement('div');individual.className='kp-character-mode';
   for(const node of [...root.children].slice(1))if(node!==footer)individual.append(node);
   const nav=document.createElement('div');nav.className='kp-screen-nav';
-  nav.innerHTML='<button type="button" data-manager-mode="rounds">Distribution Rounds</button><button type="button" data-manager-mode="teams">Teams</button><button type="button" data-manager-mode="character">Character</button>';
+  nav.innerHTML='<button type="button" data-manager-mode="rounds">Distribution Rounds</button><button type="button" data-manager-mode="teams">Teams</button><button type="button" data-manager-mode="character">Character</button><button type="button" data-manager-mode="maintenance">Maintenance</button>';
   const panel=document.createElement('section');panel.className='kp-group-panel';
   root.insertBefore(nav,footer);root.insertBefore(panel,footer);root.insertBefore(individual,footer);
   if(!app.managerMode)app.managerMode=app.screen==='summary'?'rounds':'character';
@@ -78,10 +78,13 @@ export async function attachTeamManager(app,root) {
           if(formRevision!==revision||!panel.contains(form))return;
           const included=preview.rows.filter(r=>r.included);
           previewNode.innerHTML='<h4>Publication preview</h4>'+roundTable(preview.rows.map(r=>({...r,status:r.included?r.error?'Blocked':'Ready':'Excluded',detail:r.included?r.error:''})))+`<button type="button" data-round-publish ${!included.length||included.some(r=>r.error)?'disabled':''}>Publish to ${included.length} character(s)</button>`;
-          const publishButton=previewNode.querySelector('button');
+          const publishButton=previewNode.querySelector('[data-round-publish]');
+          const backupChoice=document.createElement('label');
+          backupChoice.innerHTML='<input type="checkbox" data-round-backup checked> Back up included characters and their private dossiers before sending';
+          publishButton.before(backupChoice);
           publishButton.onclick=()=>run(async()=>{
             if(formRevision!==revision)return;
-            const round=await createManagerRound(preview);
+            const round=await createManagerRound(preview,{backup:backupChoice.querySelector('input').checked});
             app.managerRoundId=round.id;app.roundCreateOpen=false;app.roundName='';app.roundAmounts=null;app.roundSeasonList=[];
             try{await resumeManagerRound(round.id,{isDirty});}finally{await renderGroups();}
           });
@@ -95,7 +98,18 @@ export async function attachTeamManager(app,root) {
       async function loadTracking(){
         const round=await trackManagerRound(activeRound.id);
         const canCancel=round.rows.some(row=>!['Applied','Cancelled'].includes(row.status));
-        tracking.innerHTML=roundTable(round.rows,true)+'<div class="kp-group-line">'+(!round.cancellation&&round.rows.some(row=>!row.publishedAt&&row.status!=='Cancelled')?'<button type="button" data-round-resume>Resume sending</button>':'')+(canCancel?`<button type="button" data-round-cancel>${round.cancellation?'Resume cancellation':'Cancel distribution'}</button>`:'')+'</div>';
+        const recoverable=round.rows.filter(row=>row.backupId);
+        const backupPanel=round.backup?.state==='ready'?`<details><summary>Pre-distribution backups (${recoverable.length})</summary><p>Saved ${esc(round.backup.at)} in the private DM compendium. Restore one character at a time; this replaces later character changes, not just rewards.</p><label>Character<select data-backup-character>${recoverable.map(row=>`<option value="${esc(row.uuid)}">${esc(row.name)}</option>`).join('')}</select></label><div class="kp-group-line"><button type="button" data-export-round-backup>Export backup JSON</button><button type="button" data-restore-round-backup>Preview restoration</button></div></details>`:round.backup?'<p>Backup pending. No rewards will be sent until all backups are verified.</p>':'';
+        tracking.innerHTML=backupPanel+roundTable(round.rows,true)+'<div class="kp-group-line">'+(!round.cancellation&&round.rows.some(row=>!row.publishedAt&&!row.closedAs&&row.status!=='Cancelled')?'<button type="button" data-round-resume>Resume sending</button>':'')+(canCancel?`<button type="button" data-round-cancel>${round.cancellation?'Resume cancellation':'Cancel distribution'}</button>`:'')+'</div>';
+        const backupActor=()=>tracking.querySelector('[data-backup-character]').value;
+        tracking.querySelector('[data-export-round-backup]')?.addEventListener('click',()=>run(()=>exportRoundBackup(round.id,backupActor())));
+        tracking.querySelector('[data-restore-round-backup]')?.addEventListener('click',()=>run(async()=>{
+          const uuid=backupActor();
+          if(isDirty(uuid))throw new Error('Save or reload unsaved edits before restoring.');
+          const review=await roundRestorePlan(round.id,uuid),row=round.rows.find(item=>item.uuid===uuid),plan=review.plan;
+          if(await foundry.applications.api.DialogV2.confirm({window:{title:'Restore pre-distribution character'},content:`<p>Restore <strong>${esc(row.name)}</strong> to the snapshot before ${esc(round.name)} (${esc(plan.target.at)})?</p><p>Changes made to the sheet or private progression after that date will be replaced. The current character is saved before restoration. Other members are unaffected.</p><ul>${plan.changes.slice(0,20).map(change=>'<li>'+esc(change)+'</li>').join('')||'<li>No native value differences detected.</li>'}</ul>${plan.changes.length>20?`<p>${plan.changes.length-20} further differences.</p>`:''}`,yes:{label:'Restore character'},no:{label:'Keep current character',default:true}})!==true)return;
+          try{await restoreRoundCharacter(review);ui.notifications.info('Pre-distribution character reference restored.');}finally{await loadTracking();}
+        }));
         tracking.querySelector('[data-round-resume]')?.addEventListener('click',()=>run(async()=>{try{await resumeManagerRound(round.id,{isDirty});}finally{await loadTracking();}}));
         tracking.querySelector('[data-round-cancel]')?.addEventListener('click',()=>run(async()=>{
           if(!round.cancellation&&await foundry.applications.api.DialogV2.confirm({window:{title:'Cancel team distribution'},content:`<p>Cancel ${esc(round.name)} for all recipients whose progression is still pending? Their remaining points, seasonal rewards and unprocessed requests will be cleared. Applied progression stays in place. The round stays in history.</p>`,yes:{label:'Cancel distribution'},no:{label:'Keep distribution',default:true}})!==true)return;
@@ -128,9 +142,13 @@ export async function attachTeamManager(app,root) {
   }
   async function showMode(){
     const isCharacter=app.managerMode==='character';
-    panel.hidden=isCharacter;individual.hidden=!isCharacter;
+    const isMaintenance=app.managerMode==='maintenance';
+    const characterPanel=individual.querySelector('.kp-player-panel'),maintenance=individual.querySelector('[data-screen=maintenance]');
+    if(characterPanel)characterPanel.hidden=!isCharacter;
+    if(maintenance)maintenance.hidden=!isMaintenance;
+    panel.hidden=isCharacter||isMaintenance;individual.hidden=!panel.hidden;
     for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.managerMode===app.managerMode));
-    if(!isCharacter)await renderGroups();
+    if(!panel.hidden)await renderGroups();
   }
   for(const button of nav.children)button.onclick=()=>run(async()=>{app.managerMode=button.dataset.managerMode;await showMode();});
   try{await showMode();}catch(error){showError(error);}

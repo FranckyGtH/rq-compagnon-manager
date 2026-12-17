@@ -37,6 +37,7 @@
 .koronil-progression.kp-player-v04 .kp-screen-nav [aria-pressed=true] { outline: 2px solid var(--kp-accent); }
 .koronil-progression.kp-player-v04 .kp-screen { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow: auto; }
 .koronil-progression.kp-player-v04 .kp-player-panel > .kp-screen { flex: 1 1 auto; }
+.koronil-progression.kp-player-v04 .kp-stat-choice { display: flex; align-items: center; gap: 8px; margin-block: 4px; }
 .koronil-progression.kp-player-v04 .kp-screen > :not(.kp-table-wrap) { flex: 0 0 auto; }
 .koronil-progression.kp-player-v04 .kp-resources { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .koronil-progression.kp-player-v04 [data-screen=downtime] .kp-resource { max-width: 420px; }

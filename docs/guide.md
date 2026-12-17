@@ -2,15 +2,15 @@
 
 ## Guide d’installation et d’utilisation
 
-Version 0.18.6 — à valider dans Foundry — Foundry VTT 14 Stable Build 367 — RuneQuest Glorantha 6.1.1
+Version 0.18.9 — à valider dans Foundry — Foundry VTT 14 Stable Build 367 — RuneQuest Glorantha 6.1.1
 
 RQ compagnon Manager accompagne la progression des personnages. Le MJ attribue les récompenses, le joueur prépare ses souhaits, puis le MJ vérifie et applique les changements. Ce guide décrit l’installation par macros ou par module, le cycle courant, le downtime et les outils de sauvegarde. L’interface de l’application est en anglais ; les noms des boutons sont repris tels qu’ils apparaissent à l’écran.
 
-Les deux managers passent en v0.18.6. Le journal de bord PJ et le nouvel écran de validation MJ sont à vérifier dans un monde de test Foundry.
+Dans la v0.18.9, le joueur coche XP et TP directement dans la liste. Le MJ peut choisir les augmentations de caractéristiques dans **Character → Summary** et ouvrir **Maintenance** depuis la navigation principale.
 
 ## Distribution en équipe
 
-Dans **Teams**, sélectionner les personnages du monde, donner un nom à l’équipe et cliquer sur **Save team**. Les dossiers individuels des destinataires doivent déjà être initialisés depuis **Character → Maintenance**.
+Dans **Teams**, sélectionner les personnages du monde, donner un nom à l’équipe et cliquer sur **Save team**. Les dossiers individuels des destinataires doivent déjà être initialisés depuis **Maintenance**.
 
 Dans **Distribution Rounds**, choisir l’équipe, nommer la distribution et renseigner les montants communs. Les champs **override** remplacent le montant d’équipe pour le personnage concerné. Ajouter autant de récompenses saisonnières que nécessaire ou les retirer pour un personnage avec **Skip**. Décocher **Include** pour un absent. **Preview distribution** vérifie les fiches ; une distribution ouverte bloque l’envoi à ce personnage. Résoudre le blocage ou exclure la fiche avant de publier.
 
@@ -43,8 +43,8 @@ Choisir un seul mode de lancement pendant une répartition. Fermer les fenêtres
 ### Installation par macros
 
 1. Créer une macro de type Script appelée RQ compagnon Manager DM.
-2. Ouvrir RQ_Compagnon_Manager_DM_v0.18.6.js et copier tout son contenu dans le champ Command de la macro. Enregistrer.
-3. Créer une seconde macro Script appelée RQ compagnon Manager PC avec le contenu de RQ_Compagnon_Manager_PC_v0.18.6.js.
+2. Ouvrir RQ_Compagnon_Manager_DM_v0.18.9.js et copier tout son contenu dans le champ Command de la macro. Enregistrer.
+3. Créer une seconde macro Script appelée RQ compagnon Manager PC avec le contenu de RQ_Compagnon_Manager_PC_v0.18.9.js.
 4. Réserver la macro DM au MJ. Partager la macro PC avec les joueurs en lecture et exécution, sans leur donner le droit de modifier son code.
 5. Autoriser l’exécution des macros Script pour les rôles de joueurs concernés dans les permissions du monde Foundry, si nécessaire.
 6. Glisser chaque macro dans la barre de raccourcis. Ouvrir celle correspondant au rôle voulu.
@@ -53,7 +53,7 @@ Si ces macros existent déjà, remplacer leur contenu plutôt que créer des dou
 
 ### Installation du module local
 
-Le fichier RQ_Compagnon_Manager_Module_v0.18.6.zip contient un dossier **companion-manager** avec module.json, les applications et ce guide. Il ne contient aucune fiche de personnage ni donnée privée du MJ.
+Le fichier RQ_Compagnon_Manager_Module_v0.18.9.zip contient un dossier **companion-manager** avec module.json, les applications et ce guide. Il ne contient aucune fiche de personnage ni donnée privée du MJ.
 
 1. Arrêter le serveur Foundry avant de copier les fichiers.
 2. Décompresser le ZIP. Placer le dossier companion-manager dans le dossier **Data/modules** des données utilisateur du serveur Foundry. Utiliser le chemin réellement configuré sur ce serveur.
@@ -66,12 +66,12 @@ Le fichier RQ_Compagnon_Manager_Module_v0.18.6.zip contient un dossier **compani
 
 Les joueurs n’ont aucun fichier à installer sur leur ordinateur : ils se connectent au monde où le module est actif. Les anciennes macros autonomes sont conservées ; ranger leurs raccourcis pour éviter de lancer deux interfaces à la fois. Les deux macros du module se recréent au prochain chargement avec un MJ connecté si elles ont été supprimées.
 
-Pour tester la v0.18.6 sur The Forge, importer directement le ZIP avec **Summon Import Wizard**. Le lien du Bazaar continue de pointer vers la dernière version publique jusqu’à la publication de la v0.18.6.
+Pour tester la v0.18.9 sur The Forge, importer directement le ZIP avec **Summon Import Wizard**. Le lien du Bazaar continue de pointer vers la dernière version publique jusqu’à la publication de la v0.18.9.
 
 ### Première initialisation par le MJ
 
 1. Ouvrir DM Manager et sélectionner le personnage dans **Character**.
-2. Dans **Summary**, cliquer **Initialize / migrate character**.
+2. Dans **Maintenance**, cliquer **Initialize / migrate character**.
 3. Vérifier que le dossier privé est prêt. Le compendium **RQ compagnon Manager — DM** est créé au niveau du monde avec un dossier JournalEntry par personnage.
 4. Si le personnage utilisait déjà le Manager, les informations privées sont migrées ou le dossier existant est réutilisé. Les notes extérieures aux zones du Manager sont conservées.
 5. Utiliser **Open character dossier** pour vérifier le dossier du personnage. Ne pas rendre le compendium accessible aux joueurs.
@@ -93,10 +93,10 @@ Les trois blocs affichent les quantités attribuées, utilisées et restantes. L
 ### Étape joueur préparer les souhaits
 
 1. Ouvrir PC Manager et sélectionner le personnage.
-2. Utiliser **Refresh sheet** ou **Reload notes** après une nouvelle publication du MJ ou des changements provenant d’une autre fenêtre.
-3. Choisir les récompenses saisonnières, sélectionner les entrées XP/TP et proposer les activités de downtime.
+2. Utiliser **Refresh** après une nouvelle publication du MJ ou des changements provenant d’une autre fenêtre.
+3. Choisir les récompenses saisonnières, cocher XP et TP dans la liste et proposer les activités de downtime.
 4. Vérifier les prévisions et les budgets restants.
-5. Cliquer **Save request to notes** pour enregistrer les demandes sur la fiche. Les valeurs natives du personnage restent inchangées.
+5. Cliquer **Save requests** pour enregistrer les demandes sur la fiche.
 
 Les demandes se trouvent dans les zones réservées au Manager des notes Background du personnage. Leur format lisible permet au script de les relire. Ne pas modifier directement les tableaux ou les marqueurs de ces zones.
 
@@ -105,7 +105,7 @@ Les demandes se trouvent dans les zones réservées au Manager des notes Backgro
 1. Recharger les notes du personnage dans DM Manager. Examiner les entrées, les choix saisonniers et les demandes de DP.
 2. Corriger si nécessaire les souhaits et enregistrer. Enregistrer aussi les détails privés de downtime avant de continuer.
 3. Utiliser **Export character (JSON)** pour obtenir une sauvegarde externe avant les changements. Vérifier son téléchargement dans le navigateur.
-4. Cliquer **Apply progression**. La confirmation rappelle l’export et montre les points alloués et restants.
+4. Dans **Character → Summary**, cocher les augmentations voulues sous **Spend characteristic ticks**, lorsque cette section est disponible. Cliquer **Apply progression to sheet**. La confirmation affiche les points alloués et restants, les augmentations choisies et leur coût.
 5. Si souhaité, activer l’export après application. Confirmer l’application.
 6. Vérifier le message de réussite et le résultat sur la fiche. Le joueur recharge ensuite ses notes pour consulter les résultats.
 
@@ -117,7 +117,7 @@ Les skills, runes et passions sont mis à jour ; les ticks utilisés sont consom
 
 Les filtres sont sur une même ligne : **Type / Category / Sort / Search / Exp. Tick only**. Ils se combinent. Sort permet notamment de trier la valeur Full en ordre croissant ou décroissant. Le filtre Exp. Tick only limite la sélection aux entrées avec un tick d’expérience.
 
-Ajouter une entrée à **Selected entries**, puis cocher XP ou TP. Une entrée reçoit au plus 1 XP et 1 TP par répartition. Une case indisponible est bloquée. Raw est la valeur brute persistée ; Full inclut les modificateurs préparés par le système. La nouvelle valeur est recalculée selon les choix. L’en-tête reste visible pendant le défilement de la liste.
+Côté PJ, cocher XP ou TP sur la ligne de l’entrée. **Selected entries** reprend les choix et permet de les modifier. Une entrée reçoit au plus 1 XP et 1 TP par répartition. Raw est la valeur brute persistée et Full inclut les modificateurs du système. La nouvelle valeur se recalcule selon les choix. L’en-tête reste visible pendant le défilement de la liste.
 
 | Learning Mode | Sens pour l’utilisateur |
 | --- | --- |
@@ -139,7 +139,7 @@ Le bouton de suppression de toutes les entrées demande confirmation. Il nettoie
 
 Dans **Season Training**, le MJ peut ajouter plusieurs récompenses de fin de saison. Le joueur choisit, pour chacune, **2 TP** ou **1 tick** sur une caractéristique éligible. Plusieurs récompenses s’accumulent. Les TP s’ajoutent au budget disponible ; les ticks sont enregistrés quand le MJ applique la progression.
 
-Un tick saisonnier n’augmente pas immédiatement la caractéristique. Il alimente son compteur ; les augmentations se gèrent ensuite dans l’écran Characteristics du MJ.
+Un tick saisonnier alimente le compteur. Le MJ peut l’utiliser dès cette distribution sous **Spend characteristic ticks** dans **Character → Summary**. Chaque case cochée applique +1, au coût affiché. Les autres ticks continuent à s’accumuler. Les augmentations restent possibles séparément dans **Characteristics**.
 
 ### Gestion des caractéristiques par le MJ
 
@@ -185,7 +185,7 @@ Failed et Cancelled sont disponibles. Avec une demande en attente, il faut d’a
 
 ### Dossier privé du compendium
 
-Dans **Summary**, le MJ initialise le dossier, le recharge, ouvre le compendium et utilise les outils de réparation ou de synchronisation. Le compendium du monde est **world.companion-manager-dm**.
+Dans **Maintenance**, le MJ initialise le dossier, le recharge, ouvre le compendium et utilise les outils de réparation ou de synchronisation. Le compendium du monde est **world.companion-manager-dm**.
 
 Chaque personnage possède ses pages Identity, Character backups, Characteristic ticks, Progression history, Export history, Downtime — DM, Downtime — Active, Downtime — Completed, Downtime — Failed, Private notes et Migration archive. Les activités Cancelled sont conservées dans la section Failed avec leur statut propre.
 
@@ -207,7 +207,7 @@ Dans Summary, **Obsidian Summary** présente le texte Markdown à copier dans Ob
 
 ### Choisir la bonne source
 
-Dans Summary, **Character reference / resynchronization** propose trois directions :
+Dans **Maintenance → Backups & restore**, **Character reference / resynchronization** propose trois directions :
 
 | Direction | Quand l’utiliser |
 | --- | --- |
@@ -221,10 +221,10 @@ La case **Clear pending PC requests and seasonal choices** est cochée par défa
 
 ### Messages courants
 
-- **Private data loaded; generated dossier pages need repair** : les données privées sont chargées, mais une page générée n’a pas pu être vérifiée. Utiliser Reload dossier dans Summary et contrôler les pages concernées. Ne pas lancer une restauration complète seulement sur la base de ce message. S’il persiste, noter le texte exact et conserver les données existantes pour diagnostic.
+- Si le message **Private data loaded; generated dossier pages need repair** apparaît, utiliser **Maintenance → Compendium → Reload dossier** et contrôler les pages concernées. S’il persiste, relever le texte exact et conserver les données existantes pour diagnostic.
 - **Saved notes changed**, **distribution changed** ou référence désynchronisée : recharger les notes et le dossier, puis revoir les souhaits. Choisir une resynchronisation seulement après avoir identifié la source correcte.
 - **Resume interrupted update** : reprendre l’application depuis DM Manager. Les cibles sont conservées pour éviter une double dépense ; ne pas appliquer manuellement les mêmes gains entre-temps.
-- Compendium verrouillé ou permissions invalides : utiliser **Repair permissions / unlock** dans Summary. Le compendium doit rester privé au MJ.
+- Si le compendium est verrouillé ou si les droits sont invalides, utiliser **Maintenance → Compendium → Repair permissions / unlock**. Le compendium doit rester privé au MJ.
 - Personnage absent ou sauvegarde impossible côté PC : vérifier les permissions du personnage, puis les permissions d’exécution des macros Script.
 - Skill Training introuvable : vérifier son admissibilité, la valeur actuelle et l’existence d’un TP ou Training déjà demandé dans cette répartition.
 
@@ -252,4 +252,4 @@ Installation et activation des modules : https://foundryvtt.com/article/modules/
 
 Structure des modules et manifeste : https://foundryvtt.com/article/module-development/
 
-Le moteur 0.18.6 vise strictement Foundry 14.367 et rqg 6.1.1. Une autre version doit faire l’objet d’une validation avant d’être prise en charge.
+Le moteur 0.18.9 vise strictement Foundry 14.367 et rqg 6.1.1. Une autre version doit faire l’objet d’une validation avant d’être prise en charge.
