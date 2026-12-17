@@ -73,7 +73,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.lastExports=new Map();
     this.screen='summary';
   }
-  get title() { return 'RQ compagnon Manager DM · v0.18.9'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.10'; }
   loadState(snapshot) {
     requireGM();
     const active=transactionStore(game.actors.get(snapshot.id)).active;
@@ -98,7 +98,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.18.9 · Publish team rewards together; review and apply each character separately.';
+    root.querySelector('footer').textContent='v0.18.10 · Publish team rewards together; review and apply each character separately.';
     const save=root.querySelector('[data-save]');
     if(save)save.textContent='Save changes';
     const reload=root.querySelector('[data-reload]');

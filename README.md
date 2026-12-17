@@ -18,7 +18,7 @@ Sur The Forge, utiliser l'installation par manifeste du Bazaar ou importer le ZI
 
 Le module conserve l'identifiant `companion-manager` pour reprendre les installations précédentes et le compendium privé `world.companion-manager-dm`. Les fiches, notes privées et sauvegardes restent dans le monde Foundry.
 
-## Tutos express v0.18.9
+## Tutos express
 
 - [Tuto MJ](docs/tuto-mj.md) — créer une équipe, publier une distribution et valider les demandes.
 - [Tuto PJ](docs/tuto-pj.md) — répartir les XP et TP, choisir les récompenses de saison, gérer le downtime et envoyer ses souhaits.
@@ -31,7 +31,7 @@ Le module conserve l'identifiant `companion-manager` pour reprendre les installa
 - Dossiers MJ privés, sauvegardes FIFO, export JSON et resynchronisation.
 - Résumé Markdown pour Obsidian.
 
-Documentation : [guide](docs/guide.md), [installation](docs/installation.md), [notes de version](docs/release-v0.18.9.md).
+Documentation : [guide](docs/guide.md), [installation](docs/installation.md), [notes de version](docs/release-v0.18.10.md).
 
 ## Développement
 
@@ -49,7 +49,7 @@ Pour utiliser un navigateur déjà installé pendant les tests : `RQ_TEST_BROWSE
 
 ## Versions
 
-La publication d'un tag correspondant à la version de package.json lance les contrôles et publie les fichiers de la Release si ceux-ci réussissent. Version courante `v0.18.9`.
+La publication d'un tag correspondant à la version de package.json lance les contrôles et publie les fichiers de la Release si ceux-ci réussissent. Version courante `v0.18.10`.
 
 Avant une prochaine version, mettre à jour package.json, les versions des générateurs et de package-main.mjs, les tests du paquet et les notes de version utilisées par le workflow. Vérifier le cycle complet dans Foundry avant de publier une version stable.
 

@@ -19,7 +19,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.actorId=actorId; this.states=new Map();
     this.filters={type:'skill',category:'',search:'',ticksOnly:false,sort:'category'};
   }
-  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.9`; }
+  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.10`; }
   loadState(snapshot) {
     try {
       const loaded=readReadableDistribution(game.actors.get(snapshot.id).system?.background?.biography,snapshot);
@@ -58,9 +58,10 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.tableObservers?.forEach(observer=>observer.disconnect());
     this.tableObservers=[];
     const root=document.createElement('div'); root.className='kp-content';
-    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.9</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><span class="kp-badge">Requests only</span></div>
+    const helpGuide=this.role==='gm'?'tuto-mj.md':'tuto-pj.md';
+    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.10</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><div class="kp-intro-actions"><span class="kp-badge">Requests only</span><a class="kp-help-link" href="https://github.com/FranckyGtH/rq-compagnon-manager/blob/main/docs/${helpGuide}" target="_blank" rel="noopener noreferrer" aria-label="Help (opens in a new tab)">Help</a></div></div>
       <div class="kp-selection"><label>Character<select data-actor>${actors.map(actor=>`<option value="${esc(actor.id)}" ${actor.id===this.actorId?'selected':''}>${esc(actor.name)}</option>`).join('')||'<option>No accessible character</option>'}</select></label><button type="button" data-refresh>Refresh sheet</button></div>
-      <footer>v0.18.9 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
+      <footer>v0.18.10 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
     const discard=async()=>!root.querySelector('[data-request-form]')&&!this.states.get(this.actorId)?.dirty||await foundry.applications.api.DialogV2.confirm({window:{title:'Discard unsaved changes?'},content:'<p>Changes you have not saved, including open downtime forms, will be lost.</p>',yes:{label:'Discard changes'},no:{label:'Keep editing',default:true}})===true;
     root.querySelector('[data-actor]').addEventListener('change',async event=>{
       const select=event.target,target=select.value;
