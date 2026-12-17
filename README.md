@@ -18,6 +18,11 @@ Sur The Forge, utiliser l'installation par manifeste du Bazaar ou importer le ZI
 
 Le module conserve l'identifiant `companion-manager` pour reprendre les installations précédentes et le compendium privé `world.companion-manager-dm`. Les fiches, notes privées et sauvegardes restent dans le monde Foundry.
 
+## Tutos express v0.18.9
+
+- [Tuto MJ](docs/tuto-mj.md) — créer une équipe, publier une distribution et valider les demandes.
+- [Tuto PJ](docs/tuto-pj.md) — répartir les XP et TP, choisir les récompenses de saison, gérer le downtime et envoyer ses souhaits.
+
 ## Fonctions
 
 - Distribution XP et TP pour skills, runes, passions et styles de combat.
