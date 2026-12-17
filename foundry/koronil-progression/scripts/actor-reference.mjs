@@ -5,7 +5,8 @@ import { verifyDMExchange, recordDMExchange } from './dm-synchronization.mjs';
 import { readPlayerActor } from './player-rules.mjs';
 import { readReadableDistribution, writeReadableDistribution } from './readable-notes.mjs';
 import { ranges } from './distribution.mjs';
-import { publicDowntimeActivity, validatePrivateActivity } from './downtime-rules.mjs';
+import { validatePrivateActivity } from './downtime-rules.mjs';
+import { sharedDowntimeActivities } from './downtime-dm.mjs';
 
 const referenceCopy=value=>JSON.parse(JSON.stringify(value));
 const referenceBusy=new Set();
@@ -32,6 +33,7 @@ export async function saveCharacterReference(actor,reason='DM checkpoint') {
   requireGM();const data=dmDossiers.get(actor.uuid)?.data;if(!data||actor.flags?.world?.companionManager?.schema!==2)return false;
   if(data.progression.active||data.characteristicPending||data.downtimePending||data.synchronizationPending||data.resynchronizationPending)return false;
   verifyDMExchange(actor);
+  if(!actor.flags.world.companionManager.active)await refreshPublishedPlayerLog(actor);
   const previous=(data.characterBackups??[]).find(entry=>entry.id===data.characterReference),snapshot=referenceSnapshot(actor,reason);
   if(previous&&referenceEqual(previous.actor,snapshot.actor)&&referenceEqual(previous.privateData,snapshot.privateData)&&referenceEqual(previous.pages,snapshot.pages))return true;
   await saveDMDossier(actor,{characterBackups:[...(data.characterBackups??[]),snapshot].slice(-5),characterReference:snapshot.id});return true;
@@ -110,25 +112,25 @@ export async function resumeCharacterResync(actor) {
     if(plan.mode!=='sheet'){
       const flags=referenceCopy(target.actor.flags??{});flags.world??={};flags.world.companionManager={schema:2,dossier:referenceCopy(actor.flags.world.companionManager.dossier),active:true};
       const patch={};for(const key of ['name','img','system','prototypeToken'])if(target.actor[key]!==undefined)patch[key]=referenceCopy(target.actor[key]);patch.flags=flags;
-      if(!await actor.update(patch,{diff:false,recursive:false}))throw new Error('Native actor restoration failed. Resume in Summary.');
+      if(!await actor.update(patch,{diff:false,recursive:false}))throw new Error('Native actor restoration failed. Resume in Maintenance.');
       await reconcileReferenceDocuments(actor,'Item',target.actor.items);
       await reconcileReferenceDocuments(actor,'ActiveEffect',target.actor.effects??[]);
       const restored=referenceNative(actor);if(!referenceEqual(restored.flags,flags))throw new Error('Restored Actor flags could not be verified. Resume / review the source.');
       for(const key of ['name','img','system','prototypeToken'])if(target.actor[key]!==undefined&&!referenceEqual(restored[key],target.actor[key]))throw new Error('Restored '+key+' differs from its reference. Resume or review the source.');
       const normalized=list=>list.map(item=>{const value=referenceCopy(item);value._id??=value.id;delete value.id;return value;}).sort((a,b)=>a._id.localeCompare(b._id));
-      if(!referenceEqual(normalized(restored.items),normalized(target.actor.items))||!referenceEqual(normalized(restored.effects??[]),normalized(target.actor.effects??[])))throw new Error('Restored items / effects could not be verified. Resume in Summary.');
+      if(!referenceEqual(normalized(restored.items),normalized(target.actor.items))||!referenceEqual(normalized(restored.effects??[]),normalized(target.actor.effects??[])))throw new Error('Restored items / effects could not be verified. Resume in Maintenance.');
     }
     const snapshot=readPlayerActor(actor,game.user,'gm');let loaded,draft;
     try{loaded=readReadableDistribution(actor.system.background.biography,snapshot);draft=loaded.draft;}catch(error){if(!plan.clearRequests)throw error;draft=referenceRepairDraft(privateData);const blocks=ranges(actor.system.background.biography);let outside=actor.system.background.biography;for(const kind of ['POINTS','WISHES'].filter(k=>blocks[k]).sort((a,b)=>blocks[b].start-blocks[a].start))outside=outside.slice(0,blocks[kind].start)+outside.slice(blocks[kind].end);loaded=readReadableDistribution(outside,snapshot);pending={...pending,repairOutside:outside};}
 
-    draft.downtime??={activities:[],requests:[]};draft.downtime.activities=(privateData.downtime?.activities??[]).map(publicDowntimeActivity);
+    draft.downtime??={activities:[],requests:[]};draft.downtime.activities=sharedDowntimeActivities(privateData.downtime?.activities??[],privateData.downtime?.archivedIds);
     if(plan.clearRequests){draft.entries=[];draft.downtime.requests=[];for(const reward of draft.seasons??[]){reward.choice='pending';reward.stat=null;reward.start=null;}}
     else for(const request of draft.downtime.requests){const activity=draft.downtime.activities.find(a=>a.id===request.id);if(activity)request.revision=activity.revision;}
     const notes=writeReadableDistribution(pending.repairOutside??actor.system.background.biography,draft,snapshot,game.user,loaded.fingerprint,foundry.utils.randomID(32));
     pending={...pending,stage:'publication',notes};await saveDMDossier(actor,{resynchronizationPending:pending});
   }
   if(pending.stage==='publication') {
-    if(actor.system.background.biography!==pending.notes&&!await actor.update({'system.background.biography':pending.notes}))throw new Error('Resynchronization publication failed. Resume in Summary.');
+    if(actor.system.background.biography!==pending.notes&&!await actor.update({'system.background.biography':pending.notes}))throw new Error('Resynchronization publication failed. Resume in Maintenance.');
     if(actor.system.background.biography!==pending.notes)throw new Error('Resynchronization notes verification failed.');
     const changes={...referencePrivate(privateData),characteristicPending:null,downtimePending:null,synchronizationPending:null};
     if(changes.progression)changes.progression.active=null;
@@ -151,5 +153,6 @@ function referenceRepairDraft(privateData) {
   if(tables.length!==5)throw new Error('Private publication cannot repair the damaged notes.');
   const budgets=rows(tables[1]);if(budgets.map(row=>row[0]).join('|')!=='XP|TP|DP')throw new Error('Private reference budgets are invalid.');
   const settings=rows(tables[3]);if(settings.map(row=>row[0]).join('|')!=='Initial DEX|Species maximum')throw new Error('Private training settings are invalid.');
-  return {amounts:Object.fromEntries(budgets.map(row=>[row[0].toLowerCase(),Number(row[1])])),entries:[],seasons:rows(tables[2]).map(row=>({id:row[0],season:row[1],choice:'pending',stat:null,start:null})),training:{initialDex:settings[0][1]==='—'?null:Number(settings[0][1]),speciesMaximum:settings[1][1]==='—'?null:Number(settings[1][1])},downtime:{activities:(privateData.downtime?.activities??[]).map(publicDowntimeActivity),requests:[]}};
+  return {amounts:Object.fromEntries(budgets.map(row=>[row[0].toLowerCase(),Number(row[1])])),entries:[],seasons:rows(tables[2]).map(row=>({id:row[0],season:row[1],choice:'pending',stat:null,start:null})),training:{initialDex:settings[0][1]==='—'?null:Number(settings[0][1]),speciesMaximum:settings[1][1]==='—'?null:Number(settings[1][1])},downtime:{activities:sharedDowntimeActivities(privateData.downtime?.activities??[],privateData.downtime?.archivedIds),requests:[]}};
 }
+import { refreshPublishedPlayerLog } from './dm-player-log.mjs';

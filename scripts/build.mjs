@@ -15,6 +15,9 @@ for(const file of ['build-player.mjs','build-gm.mjs','build-guide.mjs','build-pa
 }
 writeFileSync('outputs/companion-manager/README.md',`# RQ compagnon Manager ${version}\n\nInstallation and usage: docs/guide.html and docs/installation-v${version}.md.\n\nSource: https://github.com/FranckyGtH/rq-compagnon-manager\nManifest: https://github.com/FranckyGtH/rq-compagnon-manager/releases/latest/download/module.json\n\nThese URLs become available after the repository and release are published. Existing private dossiers remain in the Foundry world. No character exports are included.\n`);
 copyFileSync('outputs/companion-manager/module.json','dist/module.json');
-const zip=new AdmZip();zip.addLocalFolder('outputs/companion-manager','companion-manager');
+const zip=new AdmZip();
+for(const file of ['module.json','README.md','scripts/main.mjs','scripts/dm.mjs','scripts/pc.mjs','docs/guide.html','docs/guide.md',`docs/installation-v${version}.md`,`docs/RQ_Compagnon_Manager_DM_v${version}.js`,`docs/RQ_Compagnon_Manager_PC_v${version}.js`,...['dm','pc'].flatMap(role=>['svg','png'].map(ext=>`icons/compagnon-${role}.${ext}`))]) {
+  zip.addFile('companion-manager/'+file,readFileSync('outputs/companion-manager/'+file));
+}
 zip.writeZip(`dist/RQ_Compagnon_Manager_Module_v${version}.zip`);
 console.log(`GitHub release assets generated for ${version}.`);

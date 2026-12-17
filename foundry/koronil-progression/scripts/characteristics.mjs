@@ -32,8 +32,8 @@ export function characteristicPlan(actor,{mode,forced={},rule},user=game.user) {
   const store=transactionStore(actor);
   if(store.active)throw new Error('Resume the interrupted progression update first.');
   verifyDMExchange(actor);
-  if(dmDossiers.get(actor.uuid)?.data.downtimePending)throw new Error('Recover downtime publication in Summary first.');
-  if(dmDossiers.get(actor.uuid)?.data.characteristicPending)throw new Error('Recover the interrupted characteristic update in Summary first.');
+  if(dmDossiers.get(actor.uuid)?.data.downtimePending)throw new Error('Recover downtime publication in Maintenance first.');
+  if(dmDossiers.get(actor.uuid)?.data.characteristicPending)throw new Error('Recover the interrupted characteristic update in Maintenance first.');
   const snapshot=readPlayerActor(actor,user,'gm'),saved=readReadableDistribution(actor.system.background.biography,snapshot);
   if(saved.draft.seasons?.some(reward=>reward.choice==='stat'))throw new Error('Apply or remove the saved seasonal stat tick requests before changing characteristic counters or values.');
   if(!['force','increase','collect'].includes(mode)||rule!=='table21')throw new Error('Invalid characteristic operation.');

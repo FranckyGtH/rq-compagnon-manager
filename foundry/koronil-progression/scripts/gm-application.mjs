@@ -1,7 +1,9 @@
+import { attachTeamManager } from './team-application.mjs';
+import { cancelUnappliedDistribution } from './team-rounds.mjs';
 import { attachReferenceManager } from './reference-application.mjs';
 import { saveCharacterReference } from './actor-reference.mjs';
 import { resumeDMExchange } from './dm-synchronization.mjs';
-import { privateDowntime, publishDowntimeActivity, resumeDowntimePublication, trainingConversionPlan, convertTrainingDP } from './downtime-dm.mjs';
+import { privateDowntime, publishDowntimeActivity, resumeDowntimePublication, trainingConversionPlan, convertTrainingDP, archiveClosedDowntime } from './downtime-dm.mjs';
 import { downtimeStatuses, convertedTrainingDP } from './downtime-rules.mjs';
 import { PlayerProgressionApplication } from './player-application.mjs';
 import { listActors, escapeHTML } from './core.mjs';
@@ -9,10 +11,10 @@ import { progressionPlan, transactionStore, applyProgression } from './apply-pro
 import { readPlayerActor } from './player-rules.mjs';
 import { readReadableDistribution } from './readable-notes.mjs';
 import { checkNativeNotesSideEffects, canSaveNotes } from './distribution.mjs';
-import { appendExportHistory, progressionMarkdown } from './season-training.mjs';
+import { appendExportHistory, progressionMarkdown, availableAmounts, trainingStats } from './season-training.mjs';
 import { characteristicRows, characteristicPlan, applyCharacteristics, resumeCharacteristics } from './characteristics.mjs';
 import { dmDossiers } from './manager-state.mjs';
-import { dmPackId, initializeDMPack, checkDMPack, loadDMDossier, migrateDMDossier, saveDMDossier } from './dm-compendium.mjs';
+import { dmPackId, initializeDMPack, checkDMPack, loadDMDossier, migrateDMDossier, saveDMDossier, recoverDMDossier } from './dm-compendium.mjs';
 
 export function requireGM(user=game.user) {
   if(user?.isGM!==true)throw new Error('This interface is restricted to the GM.');
@@ -71,7 +73,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.lastExports=new Map();
     this.screen='summary';
   }
-  get title() { return 'RQ compagnon Manager DM · v0.17.3'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.6'; }
   loadState(snapshot) {
     requireGM();
     super.loadState(snapshot);
@@ -87,9 +89,10 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
   async _renderHTML(context) {
     requireGM();
     const root=await super._renderHTML(context);
+    root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.17.3 · DM synchronization publishes budgets and results; PCs save requests only. Apply updates progression, then clears points and wishes after verification.';
+    root.querySelector('footer').textContent='v0.18.6 · Publish team rewards together; review and apply each character separately.';
     const save=root.querySelector('[data-save]');
     if(save)save.textContent='Save / synchronize DM publication';
     const reload=root.querySelector('[data-reload]');
@@ -108,7 +111,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
         requireGM();
         const actor=game.actors.get(this.actorId);
         if(!listActors(game.actors,game.user,'gm').some(candidate=>candidate.id===actor?.id))throw new Error('This character is no longer accessible.');
-        if(!this.dossierReady||actor.flags?.world?.companionManager?.schema!==2)throw new Error('Initialize / migrate the character dossier in Summary first.');
+        if(!this.dossierReady||actor.flags?.world?.companionManager?.schema!==2)throw new Error('Initialize / migrate the character dossier in Maintenance first.');
         const filename=await exportGMCharacter(actor,game.user);
         this.lastExports.set(actor.uuid,{filename,at:new Date().toISOString()});
         ui.notifications.info(`JSON export requested for ${actor.name}. Check your browser downloads.`);
@@ -117,23 +120,64 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     });
     if(context.snapshot) {
       const actor=game.actors.get(context.snapshot.id),active=transactionStore(actor).active;
-      if(this.states.get(actor.id)?.error){const panel=root.querySelector('.kp-player-panel');const nav=document.createElement('div');nav.className='kp-screen-nav';const summary=document.createElement('section');summary.dataset.screen='summary';summary.className='kp-screen';nav.innerHTML='<button type="button" data-screen-tab="summary">Summary</button>';panel.prepend(nav,summary);this.screen='summary';}
+      if(this.states.get(actor.id)?.error){const panel=root.querySelector('.kp-player-panel');const nav=document.createElement('div');nav.className='kp-screen-nav';nav.innerHTML='<button type="button" data-screen-tab="summary">Summary</button>';panel.prepend(nav);this.screen='maintenance';}
       this.attachCharacteristics(root,actor,context.snapshot);
-      this.attachManagerSummary(root,actor);
+      this.attachManagerMaintenance(root,actor);
       const actions=document.createElement('div');actions.className='kp-dm-update';
       actions.innerHTML=`<button type="button" data-apply>${active?'Resume interrupted update':'Apply progression to sheet'}</button><label><input type="checkbox" data-export-after ${this.exportAfter?'checked':''}> Export after update</label><p data-apply-status></p>`;
-      root.querySelector('footer').before(actions);
+      const summary=root.querySelector('[data-screen=summary]');
+      const validation=document.createElement('section');validation.className='kp-validation';
+      summary.prepend(validation,actions);
+      let reviewed=null;
+      const reviewSignature=plan=>JSON.stringify([plan.fingerprint,plan.balances,plan.changes,plan.styleChecks,plan.statChanges,plan.downtimeChanges?.before,plan.downtimeChanges?.changes]);
+      const refreshReview=()=>{
+        const state=this.states.get(actor.id),snapshot=readPlayerActor(actor,game.user,'gm');
+        const pending=transactionStore(actor).active;
+        const esc=escapeHTML,heading='<h3>Validation — saved requests</h3>';
+        reviewed=null;actions.querySelector('[data-apply]').disabled=true;
+        if(!this.dossierReady||state?.error){validation.innerHTML=heading+'<p>Repair or initialize the dossier in Maintenance.</p>';return;}
+        const draft=pending?.plan?.draft??state.draft;
+        const rowNames=new Map(snapshot.rows.map(row=>[row.id,row.name]));
+        let plan=pending?.plan??null,error='';
+        if(state.dirty)error='Save or reload the draft before applying. The preview below contains your unsaved edits.';
+        else if(this.downtimeEditor?.dirty)error='Save the private downtime editor before applying.';
+        else try{plan??=progressionPlan(actor);}catch(reason){error=reason.message;}
+        const selected=draft.entries.filter(entry=>entry.xp||entry.tp);
+        const amounts=availableAmounts(draft);
+        const used=plan?.balances.used??{xp:selected.reduce((n,e)=>n+e.xp,0),tp:selected.reduce((n,e)=>n+e.tp,0),dp:(draft.downtime?.requests??[]).reduce((n,e)=>n+e.dp,0)};
+        const items=selected.map(entry=>`<li>${esc(entry.name)} · ${entry.xp} XP / ${entry.tp} TP · ${entry.direction==='subtract'?'Decrease':'Increase'}</li>`);
+        const effects=(plan?.changes??[]).map(change=>{
+          const row=snapshot.rows.find(item=>item.id===change.id);
+          const before=change.type==='skill'&&Number.isFinite(row?.base)?row.base+change.before.gainedChance:change.before.chance;
+          const full=change.fullAfter??(change.type==='skill'&&Number.isFinite(row?.categoryBonus)?change.rawAfter+row.categoryBonus:null);
+          return `<li>${esc(rowNames.get(change.id)??change.name)} · ${esc(before??'—')}% → ${esc(change.rawAfter)}%${full===null?'':` raw · ${esc(full)}% full after`}${change.before.hasExperience&&!change.after.hasExperience?' · clears Exp. Tick':''}</li>`;
+        });
+        const seasons=(draft.seasons??[]).map(reward=>`<li>${esc(reward.season)} · ${esc(reward.choice==='tp'?'2 TP':reward.choice==='stat'?'1 tick → '+trainingStats[reward.stat]:'Choice pending')}</li>`);
+        const ticks=(plan?.statChanges??[]).map(change=>`<li>${esc(trainingStats[change.key]??change.key)} · ${change.before.ticks} → ${change.after.ticks} ticks</li>`);
+        const downtime=(draft.downtime?.requests??[]).map(request=>{
+          const activity=plan?.downtimeChanges?.after.find(row=>row.id===request.id),status=activity?.status??draft.downtime.activities.find(row=>row.id===request.id)?.status??'open';
+          return `<li><strong>${esc(request.title)}</strong> · ${request.dp} DP · ${esc(downtimeStatuses[status])}${request.trainingSkill?' · Training: '+esc(request.trainingSkill.name):''}<br>${esc(request.description)}</li>`;
+        });
+        const list=(name,rows)=>`<h4>${name}</h4>${rows.length?'<ul>'+rows.join('')+'</ul>':'<p>None.</p>'}`;
+        validation.innerHTML=heading+(error?`<p class="kp-help">${esc(error)}</p>`:'')+`<table><thead><tr><th>Resource</th><th>Available</th><th>Allocated</th><th>Remaining</th></tr></thead><tbody>${['xp','tp','dp'].map(key=>`<tr><th>${key.toUpperCase()}</th><td>${esc(amounts[key]??'—')}</td><td>${esc(used[key])}</td><td>${esc(amounts[key]==null?'—':amounts[key]-used[key])}</td></tr>`).join('')}</tbody></table>`+list('Skill, rune and passion choices',items)+list('Changes to sheet',effects)+list('Seasonal rewards',seasons)+list('Characteristic changes',ticks)+list('Downtime requests',downtime);
+        if(plan&&!error){reviewed=reviewSignature(plan);actions.querySelector('[data-apply]').disabled=false;}
+      };
+      for(const tab of root.querySelectorAll('[data-screen-tab=summary]'))tab.addEventListener('click',refreshReview);
+      const updateMarkdown=this.updateMarkdownSummary;
+      this.updateMarkdownSummary=()=>{updateMarkdown?.();if(this.screen==='summary')refreshReview();};
+      if(this.screen==='summary')refreshReview();
       actions.querySelector('[data-export-after]').addEventListener('change',event=>{this.exportAfter=event.target.checked;});
       actions.querySelector('[data-apply]').addEventListener('click',async()=>{
         const controls=[...root.querySelectorAll('input,select,button')],disabled=controls.map(control=>control.disabled);
         controls.forEach(control=>{control.disabled=true;});
         try {
           requireGM();
-          if(!this.dossierReady||actor.flags?.world?.companionManager?.schema!==2)throw new Error('Initialize / migrate the character dossier in Summary first.');
+          if(!this.dossierReady||actor.flags?.world?.companionManager?.schema!==2)throw new Error('Initialize / migrate the character dossier in Maintenance first.');
           const state=this.states.get(actor.id),pending=transactionStore(actor).active;
           if(this.downtimeEditor?.dirty)throw new Error('Save private downtime details first.');
           if(state.dirty)throw new Error('Save the distribution, or reload the saved request, before applying progression.');
           const plan=pending?.plan??progressionPlan(actor);
+          if(reviewed!==reviewSignature(plan))throw new Error('The saved choices changed. Reload the request and review Summary again.');
           const lastExport=this.lastExports.get(actor.uuid);
           const confirmed=await foundry.applications.api.DialogV2.confirm({
             window:{title:pending?'Resume character update':'Apply character progression'},
@@ -142,6 +186,8 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
             no:{label:'Cancel',icon:'fas fa-times',default:true}
           });
           if(confirmed!==true)return;
+          const current=transactionStore(actor).active?.plan??progressionPlan(actor);
+          if(reviewSignature(current)!==reviewed)throw new Error('The saved choices changed during confirmation. Review Summary again.');
           await applyProgression(actor,game.user,plan.fingerprint);
           ui.notifications.info('Progression and downtime applied and verified. All activities saved in the DM compendium. Points and wishes cleared.');
           this.loadState(readPlayerActor(actor,game.user,'gm'));
@@ -157,12 +203,13 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
         } finally {controls.forEach((control,index)=>{control.disabled=disabled[index];});}
       });
     }
+    await attachTeamManager(this,root);
     return root;
   }
   editTrainingConversion(container,actor,id,state) {
     try {
       requireGM();
-      if(!this.dossierReady)throw new Error('Initialize the dossier in Summary first.');
+      if(!this.dossierReady)throw new Error('Initialize the dossier in Maintenance first.');
       if(this.downtimeEditor?.dirty)throw new Error('Save private downtime details first.');
       if(state.dirty)throw new Error('Save or reload the distribution before converting Training.');
       const activity=privateDowntime(actor).activities.find(item=>item.id===id),remaining=activity.invested-convertedTrainingDP(activity);
@@ -179,7 +226,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           await convertTrainingDP(actor,id,dp,plan);
           this.loadState(readPlayerActor(actor,game.user,'gm'));await this.refresh();
           ui.notifications.info(`${dp} DP converted to ${dp} TP. Reload PC notes before allocating them.`);
-        }catch(error){form.querySelector('[data-conversion-error]').textContent=error.message;ui.notifications.error(error.message);if(dmDossiers.get(actor.uuid)?.data.downtimePending||actor.flags?.world?.companionManager?.active){this.screen='summary';await this.refresh();}}
+        }catch(error){form.querySelector('[data-conversion-error]').textContent=error.message;ui.notifications.error(error.message);if(dmDossiers.get(actor.uuid)?.data.downtimePending||actor.flags?.world?.companionManager?.active){this.screen='maintenance';await this.refresh();}}
         finally{controls.forEach((control,index)=>control.disabled=disabled[index]);}
       };
     }catch(error){ui.notifications.error(error.message);}
@@ -187,7 +234,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
   editDowntimeDetails(container,actor,id,state) {
     try {
       requireGM();
-      if(!this.dossierReady)throw new Error('Initialize the dossier in Summary first.');
+      if(!this.dossierReady)throw new Error('Initialize the dossier in Maintenance first.');
       if(this.downtimeEditor?.dirty)throw new Error('Save private downtime details first.');
           if(state.dirty)throw new Error('Save the request before editing private activity details.');
       const activity=privateDowntime(actor).activities.find(a=>a.id===id),wish=state.draft.downtime?.requests.find(a=>a.id===id),base=activity??wish;
@@ -215,15 +262,62 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       };
     }catch(error){ui.notifications.error(error.message);}
   }
-  attachManagerSummary(root,actor) {
-    const summary=root.querySelector('[data-screen=summary]');if(!summary)return;
+  attachManagerMaintenance(root,actor) {
+    const panel=root.querySelector('.kp-player-panel'),nav=panel.querySelector('.kp-screen-nav');
+    let summary=panel.querySelector('[data-screen=summary]');
+    if(!summary){
+      summary=document.createElement('section');summary.dataset.screen='summary';summary.className='kp-screen';
+      summary.textContent='The saved request needs attention. Open Maintenance to repair it.';
+      panel.append(summary);
+    }
+    const maintenance=document.createElement('section');maintenance.dataset.screen='maintenance';maintenance.className='kp-screen';panel.append(maintenance);
+    const tab=document.createElement('button');tab.type='button';tab.dataset.screenTab='maintenance';tab.textContent='Maintenance';nav.append(tab);
+    const show=()=>{
+      const current=this.screen;
+      maintenance.hidden=current!=='maintenance';
+      if(current==='maintenance')for(const section of panel.querySelectorAll('[data-screen]:not([data-screen=maintenance])'))section.hidden=true;
+      else if(this.states.get(actor.id)?.error)summary.hidden=current!=='summary';
+      for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.screenTab===current));
+    };
+    for(const button of nav.children)button.addEventListener('click',()=>{this.screen=button.dataset.screenTab;show();});
+    show();
     const cached=dmDossiers.get(actor.uuid),linked=actor.flags?.world?.companionManager?.schema===2,ready=linked&&cached&&!this.dossierError&&Object.keys(actor.flags.world.companionManager).every(key=>['schema','dossier','active'].includes(key));
     const management=document.createElement('div');management.className='kp-manager-admin';
     management.innerHTML=`<h3>Manager administration</h3><p>${this.dossierError?escapeHTML(this.dossierError):ready?`Private dossier ready for ${escapeHTML(actor.name)}.`:'Initialize the DM compendium and migrate this character before using the manager.'}</p><div class="kp-actions"><button type="button" data-initialize-dossier>Initialize / migrate character</button><button type="button" data-repair-pack>Repair permissions / unlock</button><button type="button" data-open-pack>Open DM compendium</button><button type="button" data-open-dossier ${ready?'':'disabled'}>Open character dossier</button><button type="button" data-reload-dossier ${linked?'':'disabled'}>Reload dossier</button>${cached?.data.synchronizationPending?'<button type="button" data-resume-sync>Recover DM synchronization</button>':''}${cached&&(cached.data.downtimePending||(actor.flags?.world?.companionManager?.active&&!cached.data.progression.active&&!cached.data.characteristicPending&&!cached.data.synchronizationPending))?'<button type="button" data-resume-downtime>Recover publication / release lock</button>':''}${cached?.data.characteristicPending?'<button type="button" data-resume-characteristics>Recover characteristic update</button>':''}</div><p class="kp-help">One journal per character. Private pages: Identity, Characteristic ticks, Progression history, Export history, Downtime — Active / Completed / Failed, Downtime — DM, Private notes, Migration archive. Generated tracking pages are maintained by the manager; edit private downtime and notes in the dossier.</p>`;
-    summary.prepend(management);
+    maintenance.prepend(management);
+    if(linked) {
+      const tools=document.createElement('details');
+      tools.innerHTML='<summary>Dossier recovery</summary><p class="kp-help">Repair missing journal pages, or rebuild a missing or damaged dossier. A full DM JSON backup can restore private history. The current character sheet is kept.</p><div class="kp-actions"><button type="button" data-repair-dossier>Repair / rebuild from sheet</button><label>Full DM backup (JSON)<input type="file" accept=".json,application/json" data-recovery-file></label><button type="button" data-rebuild-backup>Rebuild from backup</button></div>';
+      management.append(tools);
+      if(!this.states.get(actor.id)?.error){
+        const cancel=document.createElement('button');cancel.type='button';cancel.dataset.cancelCharacterRound='';cancel.textContent='Cancel open distribution';summary.append(cancel);
+      }
+    }
+    const downtime=panel.querySelector('[data-screen=downtime]'),state=this.states.get(actor.id);
+    if(ready&&downtime&&!state?.error){
+      const rows=(state.draft.downtime?.activities??[]).filter(activity=>activity.status!=='open');
+      const store=cached.data.downtime;
+      const archived=(store?.activities??[]).filter(activity=>activity.status!=='open'&&store.archivedIds?.includes(activity.id));
+      const archive=document.createElement('details');
+      archive.innerHTML=`<summary>Archive closed activities from player view</summary><p>The private dossier retains the full activity and history. Archive once its result has been shared with the player.</p>${rows.map(activity=>`<label><input type="checkbox" value="${escapeHTML(activity.id)}"> ${escapeHTML(activity.title)} · ${escapeHTML(downtimeStatuses[activity.status])}</label>`).join('<br>')||'<p>No published closed activities.</p>'}<button type="button" data-archive-closed ${rows.length?'':'disabled'}>Archive selected</button>`;
+      downtime.append(archive);
+      if(archived.length){
+        const history=document.createElement('details');
+        history.innerHTML=`<summary>Private archive (${archived.length})</summary>${archived.map((activity,index)=>`<p>${escapeHTML(activity.title)} · ${escapeHTML(downtimeStatuses[activity.status])} <button type="button" data-edit-archived="${index}">Review / reopen</button></p>`).join('')}<div data-archive-editor></div>`;
+        downtime.append(history);
+        for(const button of history.querySelectorAll('[data-edit-archived]'))button.onclick=()=>this.editDowntimeDetails(history.querySelector('[data-archive-editor]'),actor,archived[Number(button.dataset.editArchived)].id,state);
+      }
+      archive.querySelector('button').onclick=()=>execute(async()=>{
+        const ids=Array.from(archive.querySelectorAll('input:checked'),input=>input.value);
+        if(!ids.length)throw new Error('Select at least one closed activity.');
+        if(await foundry.applications.api.DialogV2.confirm({window:{title:'Archive closed activities'},content:`<p>Remove ${ids.length} closed activity result(s) from the player view? All details remain in the private dossier.</p>`,yes:{label:'Archive'},no:{label:'Keep visible',default:true}})!==true)return;
+        const count=await archiveClosedDowntime(actor,ids,state.fingerprint);
+        this.loadState(readPlayerActor(actor,game.user,'gm'));ui.notifications.info(`${count} closed activity result(s) archived in the private dossier.`);
+      });
+    }
     const execute=async operation=>{
       const buttons=[...root.querySelectorAll('button')],disabled=buttons.map(button=>button.disabled);buttons.forEach(button=>{button.disabled=true;});
-      try{requireGM();if(this.states.get(actor.id)?.dirty)throw new Error('Save or reload the current distribution before managing its dossier.');await operation();await this.refresh();}
+      try{requireGM();if(this.states.get(actor.id)?.dirty||this.downtimeEditor?.dirty)throw new Error('Save or reload unsaved changes before continuing.');await operation();await this.refresh();}
       catch(error){ui.notifications.error(error.message);management.querySelector('p').textContent=error.message;}
       finally{buttons.forEach((button,index)=>{button.disabled=disabled[index];});}
     };
@@ -235,11 +329,44 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     management.querySelector('[data-resume-sync]')?.addEventListener('click',()=>execute(async()=>{await resumeDMExchange(actor);this.loadState(readPlayerActor(actor,game.user,'gm'));}));
     management.querySelector('[data-resume-downtime]')?.addEventListener('click',()=>execute(async()=>{await resumeDowntimePublication(actor);this.loadState(readPlayerActor(actor,game.user,'gm'));}));
     management.querySelector('[data-resume-characteristics]')?.addEventListener('click',()=>execute(async()=>{await resumeCharacteristics(actor);this.loadState(readPlayerActor(actor,game.user,'gm'));}));
+    const recoveryConfirm=async backup=>foundry.applications.api.DialogV2.confirm({window:{title:'Recover private character dossier'},content:backup?'<p>Rebuild the missing or damaged private dossier from the selected Manager DM backup? Current character values and notes will be kept.</p>':'<p>Repair generated pages if the private data are readable. If the dossier is missing or damaged, rebuild from the public notes only: private history, secrets and ticks cannot be recovered from the sheet.</p>',yes:{label:'Recover dossier'},no:{label:'Cancel',default:true}});
+    const recover=async backup=>{
+      if(await recoveryConfirm(backup)!==true)return;
+      const {mode}=await recoverDMDossier(actor,{backup});
+      this.loadState(readPlayerActor(actor,game.user,'gm'));
+      ui.notifications.info(mode==='pages'?'Private dossier pages repaired.':'Private dossier rebuilt. Character values and notes were kept.');
+    };
+    management.querySelector('[data-repair-dossier]')?.addEventListener('click',()=>execute(()=>recover(null)));
+    management.querySelector('[data-rebuild-backup]')?.addEventListener('click',()=>execute(async()=>{
+      const file=management.querySelector('[data-recovery-file]').files[0];
+      if(!file)throw new Error('Select a full Manager DM JSON backup first.');
+      await recover(await file.text());
+    }));
+    const cancelButton=summary.querySelector('[data-cancel-character-round]');
+    if(cancelButton){
+      cancelButton.disabled=!ready||Boolean(actor.flags.world.companionManager.active)||Boolean(this.states.get(actor.id)?.error);
+      cancelButton.onclick=()=>execute(async()=>{
+        const state=this.states.get(actor.id);
+        if(await foundry.applications.api.DialogV2.confirm({window:{title:'Cancel open distribution'},content:'<p>Remove unspent XP, TP and DP, seasonal rewards, and unprocessed requests for this character? Applied progression, completed activities and private history are kept.</p>',yes:{label:'Cancel distribution'},no:{label:'Keep distribution',default:true}})!==true)return;
+        await cancelUnappliedDistribution(actor,state.fingerprint);
+        this.loadState(readPlayerActor(actor,game.user,'gm'));
+        ui.notifications.info('Open distribution cancelled. Applied progression was kept.');
+      });
+    }
     // Compendium storage is mandatory for native operations in the current UI.
     if(!ready)for(const control of root.querySelectorAll('[data-save],[data-export],[data-save-training-settings],[data-initial-dex],[data-species-maximum],[data-save-characteristic-ticks],[data-collect-characteristic-ticks],[data-apply-characteristics]'))control.disabled=true;
-    this.dossierReady=Boolean(ready);attachReferenceManager(this,summary,actor,Boolean(ready));
-    const nav=root.querySelector('.kp-screen-nav');
-    for(const id of ['summary','characteristics','progression','training','downtime']){const tab=nav.querySelector(`[data-screen-tab="${id}"]`);if(tab)nav.append(tab);}
+    this.dossierReady=Boolean(ready);attachReferenceManager(this,maintenance,actor,Boolean(ready));
+    if(ready){
+      const log=document.createElement('section'),existing=playerLogDocuments(actor)[0];
+      log.innerHTML=`<h3>Player logbook access</h3><p>Choose who may read this character’s tick balances and published downtime results. Only explicit character Owners are eligible. The logbook does not include private notes or the private dossier.</p><fieldset><legend>Readers (read only)</legend>${eligiblePlayerLogUsers(actor).map(user=>`<label><input type="checkbox" value="${escapeHTML(user.id)}" ${existing?.ownership?.[user.id]===2?'checked':''}> ${escapeHTML(user.name??user.id)}</label><br>`).join('')||'<p>No explicit player Owners. Assign character ownership first.</p>'}</fieldset><button type="button" data-publish-player-log>Save access / publish logbook</button>`;
+      maintenance.append(log);
+      log.querySelector('button').onclick=()=>execute(async()=>{
+        const recipients=Array.from(log.querySelectorAll('input:checked'),input=>input.value);
+        await publishPlayerLog(actor,{recipients});
+        ui.notifications.info('Player logbook published with the selected read-only access.');
+      });
+    }
+    for(const id of ['summary','characteristics','progression','training','downtime','maintenance']){const ordered=nav.querySelector(`[data-screen-tab="${id}"]`);if(ordered)nav.append(ordered);}
   }
   attachCharacteristics(root,actor,snapshot) {
     const state=this.states.get(actor.id);
@@ -267,7 +394,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
         const controls=[...root.querySelectorAll('input,select,button')],disabled=controls.map(control=>control.disabled);
         try {
           requireGM();
-          if(!this.dossierReady||actor.flags?.world?.companionManager?.schema!==2)throw new Error('Initialize / migrate the character dossier in Summary first.');
+          if(!this.dossierReady||actor.flags?.world?.companionManager?.schema!==2)throw new Error('Initialize / migrate the character dossier in Maintenance first.');
           if(this.downtimeEditor?.dirty)throw new Error('Save private downtime details first.');
           if(state.dirty)throw new Error('Save the distribution or reload the notes before changing characteristics.');
           const inputs=[...screen.querySelectorAll('[data-force-ticks]')],forced={};
@@ -297,3 +424,5 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     render();display();
   }
 }
+import { eligiblePlayerLogUsers, publishPlayerLog } from './dm-player-log.mjs';
+import { playerLogDocuments } from './player-log.mjs';

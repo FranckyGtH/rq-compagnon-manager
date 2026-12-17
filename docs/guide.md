@@ -2,11 +2,19 @@
 
 ## Guide d’installation et d’utilisation
 
-Version stable 0.17.3 — Foundry VTT 14 Stable Build 367 — RuneQuest Glorantha 6.1.1
+Version 0.18.6 — à valider dans Foundry — Foundry VTT 14 Stable Build 367 — RuneQuest Glorantha 6.1.1
 
 RQ compagnon Manager accompagne la progression des personnages. Le MJ attribue les récompenses, le joueur prépare ses souhaits, puis le MJ vérifie et applique les changements. Ce guide décrit l’installation par macros ou par module, le cycle courant, le downtime et les outils de sauvegarde. L’interface de l’application est en anglais ; les noms des boutons sont repris tels qu’ils apparaissent à l’écran.
 
-La version des applications a été testée dans Foundry par le joueur et dans 111 tests automatisés. Le paquet d’installation réutilise ce moteur ; son installation dans une session Foundry reste à vérifier.
+Les deux managers passent en v0.18.6. Le journal de bord PJ et le nouvel écran de validation MJ sont à vérifier dans un monde de test Foundry.
+
+## Distribution en équipe
+
+Dans **Teams**, sélectionner les personnages du monde, donner un nom à l’équipe et cliquer sur **Save team**. Les dossiers individuels des destinataires doivent déjà être initialisés depuis **Character → Maintenance**.
+
+Dans **Distribution Rounds**, choisir l’équipe, nommer la distribution et renseigner les montants communs. Les champs **override** remplacent le montant d’équipe pour le personnage concerné. Ajouter autant de récompenses saisonnières que nécessaire ou les retirer pour un personnage avec **Skip**. Décocher **Include** pour un absent. **Preview distribution** vérifie les fiches ; une distribution ouverte bloque l’envoi à ce personnage. Résoudre le blocage ou exclure la fiche avant de publier.
+
+Dans **Follow-up**, actualiser les statuts avec **Refresh status**. Cliquer sur un nom pour ouvrir la fiche dans le Manager DM. Après un incident, **Resume sending** reprend les destinataires restants. La validation et l’application des demandes restent individuelles.
 
 ## 1 Ce que chacun peut faire
 
@@ -35,8 +43,8 @@ Choisir un seul mode de lancement pendant une répartition. Fermer les fenêtres
 ### Installation par macros
 
 1. Créer une macro de type Script appelée RQ compagnon Manager DM.
-2. Ouvrir RQ_Compagnon_Manager_DM_v0.17.3.js et copier tout son contenu dans le champ Command de la macro. Enregistrer.
-3. Créer une seconde macro Script appelée RQ compagnon Manager PC avec le contenu de RQ_Compagnon_Manager_PC_v0.17.3.js.
+2. Ouvrir RQ_Compagnon_Manager_DM_v0.18.6.js et copier tout son contenu dans le champ Command de la macro. Enregistrer.
+3. Créer une seconde macro Script appelée RQ compagnon Manager PC avec le contenu de RQ_Compagnon_Manager_PC_v0.18.6.js.
 4. Réserver la macro DM au MJ. Partager la macro PC avec les joueurs en lecture et exécution, sans leur donner le droit de modifier son code.
 5. Autoriser l’exécution des macros Script pour les rôles de joueurs concernés dans les permissions du monde Foundry, si nécessaire.
 6. Glisser chaque macro dans la barre de raccourcis. Ouvrir celle correspondant au rôle voulu.
@@ -45,7 +53,7 @@ Si ces macros existent déjà, remplacer leur contenu plutôt que créer des dou
 
 ### Installation du module local
 
-Le fichier RQ_Compagnon_Manager_Module_v0.17.3.zip contient un dossier **companion-manager** avec module.json, les applications et ce guide. Il ne contient aucune fiche de personnage ni donnée privée du MJ.
+Le fichier RQ_Compagnon_Manager_Module_v0.18.6.zip contient un dossier **companion-manager** avec module.json, les applications et ce guide. Il ne contient aucune fiche de personnage ni donnée privée du MJ.
 
 1. Arrêter le serveur Foundry avant de copier les fichiers.
 2. Décompresser le ZIP. Placer le dossier companion-manager dans le dossier **Data/modules** des données utilisateur du serveur Foundry. Utiliser le chemin réellement configuré sur ce serveur.
@@ -58,7 +66,7 @@ Le fichier RQ_Compagnon_Manager_Module_v0.17.3.zip contient un dossier **compani
 
 Les joueurs n’ont aucun fichier à installer sur leur ordinateur : ils se connectent au monde où le module est actif. Les anciennes macros autonomes sont conservées ; ranger leurs raccourcis pour éviter de lancer deux interfaces à la fois. Les deux macros du module se recréent au prochain chargement avec un MJ connecté si elles ont été supprimées.
 
-Pour The Forge, ouvrir le Bazaar puis **Install From Manifest** et utiliser https://github.com/FranckyGtH/rq-compagnon-manager/releases/latest/download/module.json. Le ZIP peut aussi être importé avec **Summon Import Wizard**. Voir [les instructions détaillées](installation-v0.17.3.md) dans le paquet ou [installation.md](installation.md) dans le dépôt GitHub.
+Pour tester la v0.18.6 sur The Forge, importer directement le ZIP avec **Summon Import Wizard**. Le lien du Bazaar continue de pointer vers la dernière version publique jusqu’à la publication de la v0.18.6.
 
 ### Première initialisation par le MJ
 
@@ -244,4 +252,4 @@ Installation et activation des modules : https://foundryvtt.com/article/modules/
 
 Structure des modules et manifeste : https://foundryvtt.com/article/module-development/
 
-Le moteur 0.17.3 vise strictement Foundry 14.367 et rqg 6.1.1. Une autre version doit faire l’objet d’une validation avant d’être prise en charge.
+Le moteur 0.18.6 vise strictement Foundry 14.367 et rqg 6.1.1. Une autre version doit faire l’objet d’une validation avant d’être prise en charge.

@@ -227,6 +227,7 @@ test('Obsidian summary aggregates collected ticks and spent ticks before labelle
     return api.managerProgressionMarkdown(draft,snap,api.transactionStore(actor));
   });
   assert.match(lines,/POW \(0 ticks\)\.\n- 1 DPs: Task 0 \[In progress\]\.\n- 1 DPs: Task 1 \[Completed\]\.\n- 1 DPs: Task 2 \[Failed\]\.\n- 1 DPs: Task 3 \[Cancelled\]\./);
+  await page.locator('[data-manager-mode=character]').click();
   await page.locator('[data-screen-tab=characteristics]').click();
   assert.equal(await page.locator('[data-screen=characteristics] [data-initial-dex]').count(),1);
   assert.equal(await page.locator('[data-screen=training] [data-initial-dex]').count(),0);
@@ -253,7 +254,7 @@ test('characteristic reports use seasonal totals and isolate successive distribu
 const require = createRequire(process.env.RQ_TEST_NODE_PACKAGE ?? import.meta.url);
 const { chromium } = require('playwright');
 const source = name => readFileSync(new URL(`../koronil-progression/scripts/${name}`, import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'');
-const combined = source('core.mjs') + '\nconst esc = escapeHTML;\n' + source('application.mjs') + '\n' + source('distribution.mjs') + '\n' + source('distribution-application.mjs') + '\n' + source('season-training.mjs') + '\n' + source('manager-state.mjs') + '\n' + source('downtime-rules.mjs') + '\n' + source('downtime-application.mjs') + '\n' + source('player-rules.mjs') + '\n' + source('readable-notes.mjs') + '\n' + source('player-application.mjs') + '\n' + source('gm-application.mjs') + '\n' + source('apply-progression.mjs') + '\n' + source('characteristics.mjs') + '\n' + source('dm-compendium.mjs') + '\n' + source('downtime-dm.mjs') + '\n' + source('dm-synchronization.mjs') + '\n' + source('actor-reference.mjs') + '\n' + source('reference-application.mjs');
+const combined = source('core.mjs') + '\nconst esc = escapeHTML;\n' + source('application.mjs') + '\n' + source('distribution.mjs') + '\n' + source('distribution-application.mjs') + '\n' + source('season-training.mjs') + '\n' + source('manager-state.mjs') + '\n' + source('downtime-rules.mjs') + '\n' + source('downtime-application.mjs') + '\n' + source('player-rules.mjs') + '\n' + source('readable-notes.mjs') + '\n' + source('player-application.mjs') + '\n' + source('gm-application.mjs') + '\n' + source('apply-progression.mjs') + '\n' + source('characteristics.mjs') + '\n' + source('dm-compendium.mjs') + '\n' + source('downtime-dm.mjs') + '\n' + source('dm-synchronization.mjs') + '\n' + source('actor-reference.mjs') + '\n' + source('reference-application.mjs') + '\n' + source('team-rounds.mjs') + '\n' + source('team-application.mjs') + '\n' + source('player-log.mjs') + '\n' + source('dm-player-log.mjs');
 let browser;
 before(async () => { browser = await chromium.launch({headless:true,...(process.env.RQ_TEST_BROWSER_CHANNEL?{channel:process.env.RQ_TEST_BROWSER_CHANNEL}:{})}); });
 after(async () => { await browser?.close(); });
@@ -278,7 +279,7 @@ async function setupDMPack(page) {
     const documents=new Map();game.packs=new Map();
     globalThis.privatePack={collection:api.dmPackId,documentName:'JournalEntry',ownership:{PLAYER:'NONE',TRUSTED:'NONE',ASSISTANT:'OWNER',GAMEMASTER:'OWNER'},locked:false,
       configure:async function(config){this.ownership=clone(config.ownership);this.locked=config.locked;},
-      getDocument:async id=>{packReads++;return documents.get(id);},getDocuments:async()=>{packReads++;return [...documents.values()];},render:()=>{},
+      deleteTestDocument:id=>documents.delete(id),getDocument:async id=>{packReads++;return documents.get(id);},getDocuments:async()=>{packReads++;return [...documents.values()];},getIndex:async()=>new Map([...documents].filter(([,doc])=>doc.flags?.world?.companionManagerGroups).map(([id,doc])=>[id,{_id:id,flags:clone(doc.flags)}])),render:()=>{},
       documentClass:{create:async data=>{
         const doc={...clone(data),id:`doc-${++next}`,pages:data.pages.map((page,index)=>({...clone(page),id:`page-${index}`})),sheet:{render:()=>{}},toObject:function(){const {id,name,flags,ownership,pages}=this;return clone({_id:id,name,flags,ownership,pages});},
           update:async function(patch){dossierWrites++;if(failDossierSave)throw new Error('Simulated dossier save failure');for(const [path,value]of Object.entries(patch))set(this,path,value);return this;},
@@ -303,15 +304,19 @@ test('DM compendium initializes once, migrates verified private data, and preser
   });
   assert.equal(result.count,1);assert.equal(result.permissions.PLAYER,'NONE');assert.equal(result.permissions.TRUSTED,'NONE');assert.deepEqual(result.pages,['Identity','Character backups','Characteristic ticks','Progression history','Export history','Downtime — DM','Downtime — Active','Downtime — Completed','Downtime — Failed','Private notes','Migration archive']);assert.deepEqual(Object.keys(result.public).sort(),['active','dossier','schema']);assert.equal(result.privateTicks,4);assert.equal(result.privateHistory,1);assert.equal(result.archive,1);assert.match(result.notes,/Anciennes notes/);assert.doesNotMatch(result.notes,/Export requested/);assert.equal(result.secret,false);
 },true));
-test('Summary is DM landing screen, tabs follow requested order and initialization is available there',async()=>fixture(async page=>{
+test('Rounds are the DM landing screen; character Summary keeps its administration controls',async()=>fixture(async page=>{
   await setupCharacteristicActor(page);await setupDMPack(page);
   const css=['progression.css','distribution.css','player.css'].map(name=>readFileSync(new URL(`../koronil-progression/styles/${name}`,import.meta.url),'utf8')).join('\n');
   await page.addStyleTag({content:`body {font:16px Arial;background:#eee;color:#222;} input,button,select {font:inherit;box-sizing:border-box;} ${css}`});
   await page.evaluate(async()=>{globalThis.app=new api.GMProgressionApplication({actorId:'a'});await app.render();});
   await page.evaluate(()=>{app.element.className='koronil-progression kp-player-v04';app.element.style.cssText='height:950px;width:1000px;padding:16px;box-sizing:border-box';});
-  assert.deepEqual(await page.locator('[data-screen-tab]').evaluateAll(tabs=>tabs.map(tab=>tab.textContent)),['Summary','Characteristics','XP / TP','Season training','Downtime']);assert.equal(await page.locator('[data-screen=summary]').isVisible(),true);assert.equal(await page.locator('[data-save]').isDisabled(),true);
+  assert.equal(await page.locator('[data-manager-mode=rounds]').getAttribute('aria-pressed'),'true');
+  await page.locator('[data-manager-mode=character]').click();
+  assert.deepEqual(await page.locator('[data-screen-tab]').evaluateAll(tabs=>tabs.map(tab=>tab.textContent)),['Summary','Characteristics','XP / TP','Season training','Downtime','Maintenance']);assert.equal(await page.locator('[data-screen=summary]').isVisible(),true);assert.equal(await page.locator('[data-save]').isDisabled(),true);
+  assert.equal(await page.locator('[data-screen=summary] .kp-manager-admin').count(),0);
+  await page.locator('[data-screen-tab=maintenance]').click();
   await page.locator('[data-initialize-dossier]').click();await page.waitForFunction(()=>actor.flags.world?.companionManager?.schema===2&&document.querySelector('[data-open-dossier]').disabled===false);
-  assert.equal(await page.locator('[data-screen=summary]').isVisible(),true);assert.equal(await page.locator('[data-save]').isDisabled(),false);
+  assert.equal(await page.locator('[data-screen=maintenance]').isVisible(),true);assert.equal(await page.locator('[data-save]').isDisabled(),false);
   await page.screenshot({path:new URL('../../analysis/Compagnon_Manager_DM_summary_v0100.png',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'),fullPage:true});
 },true));
 test('migration failure preserves source data and reuses its verified private copy on retry',async()=>fixture(async page=>{
@@ -632,11 +637,17 @@ test('DM adds multiple seasons, PC chooses TP or stat, and only notes are saved 
   await page.locator('[data-screen-tab=training]').click();
   for(const season of ['Earth','Dark']){await page.locator('[data-add-season]').selectOption(season);await page.locator('[data-add-season-reward]').click();}
   assert.equal(await page.locator('[data-season-reward]').count(),2);
+  const dmSeasonCSS=['player.css','teams.css'].map(name=>readFileSync(new URL(`../koronil-progression/styles/${name}`,import.meta.url),'utf8')).join('\n');
+  await page.addStyleTag({content:dmSeasonCSS});await page.evaluate(()=>app.element.className='koronil-progression kp-player-v04');
+  assert.equal(await page.locator('.kp-season-rewards').evaluate(node=>getComputedStyle(node).flexDirection),'row');
+  const dmRewardTops=await page.locator('[data-season-reward]').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top));
+  assert.equal(dmRewardTops[0],dmRewardTops[1]);
   await page.locator('[data-save]').click();await page.waitForFunction(()=>writes.length>=1&&!app.states.get(actor.id).dirty);
   const before=await page.evaluate(()=>JSON.stringify({items:actor.items,stats:actor.system.characteristics,flags:actor.flags}));
   await page.evaluate(async()=>{app.element.remove();game.user={id:'pc',isGM:false};globalThis.app=new api.PlayerProgressionApplication({actorId:'a'});await app.render();});
   await page.locator('[data-screen-tab=training]').click();
   assert.equal(await page.locator('[data-add-season-reward]').count(),0);
+  assert.equal(await page.locator('[data-season-choice]').count(),2);
   await page.locator('[data-season-choice]').nth(0).selectOption('tp');
   await page.locator('[data-season-choice]').nth(1).selectOption('stat');
   await page.locator('[data-season-stat]').selectOption('strength');
@@ -822,7 +833,7 @@ async function fixture(run, english = false) {
       game.actors=[actor]; game.actors.get=id=>id===actor.id?actor:null;
       actor.toObject=()=>JSON.parse(JSON.stringify({_id:actor.id,name:actor.name,type:actor.type,system:actor.system,items:actor.items,flags:actor.flags??{},ownership:{default:0}}));
       foundry.utils={saveDataToFile:(json,type,filename)=>{globalThis.exported=JSON.parse(json);globalThis.exportFilename=filename;}};
-      globalThis.api=new Function(code+'\nreturn {readActor,readDistribution,writeDistribution,validateDraft,baseline,unitGains,saveDistribution,checkNativeNotesSideEffects,DistributionApplication,parseQuantity,PlayerProgressionApplication,learningMode,allocationOptions,validatePlayerDraft,readPlayerActor,projectedValues,readReadableDistribution,writeReadableDistribution,saveReadableDistribution,submittedPlayerDraft,GMProgressionApplication,exportGMCharacter,requireGM,progressionPlan,applyProgression,transactionStore,combatPacks,selectionGroup,progressionMarkdown,managerProgressionMarkdown,characteristicMarkdown,filterRows,availableAmounts,characteristicOptions,validateSeasonTraining,appendExportHistory,characteristicCost,characteristicRows,characteristicPlan,applyCharacteristics,resumeCharacteristics,dmDossiers,dmPackId,initializeDMPack,migrateDMDossier,loadDMDossier,saveDMDossier,stripDMExportNotes,managerState,emptyDowntime,validateDowntime,privateDowntime,downtimePlan,publishDowntimeActivity,resumeDowntimePublication,verifyDMExchange,resumeDMExchange,saveCharacterReference,characterResyncPlan,applyCharacterResync,resumeCharacterResync,readReferenceExport,convertedTrainingDP,trainingConversionPlan,convertTrainingDP,trainingSkillOptions,trainingProgressionDraft};')();
+      globalThis.api=new Function(code+'\nreturn {readActor,readDistribution,writeDistribution,validateDraft,baseline,unitGains,saveDistribution,checkNativeNotesSideEffects,DistributionApplication,parseQuantity,PlayerProgressionApplication,learningMode,allocationOptions,validatePlayerDraft,readPlayerActor,projectedValues,readReadableDistribution,writeReadableDistribution,saveReadableDistribution,submittedPlayerDraft,GMProgressionApplication,exportGMCharacter,requireGM,progressionPlan,applyProgression,transactionStore,combatPacks,selectionGroup,progressionMarkdown,managerProgressionMarkdown,characteristicMarkdown,filterRows,availableAmounts,characteristicOptions,validateSeasonTraining,appendExportHistory,characteristicCost,characteristicRows,characteristicPlan,applyCharacteristics,resumeCharacteristics,dmDossiers,dmPackId,initializeDMPack,migrateDMDossier,loadDMDossier,saveDMDossier,stripDMExportNotes,managerState,emptyDowntime,validateDowntime,privateDowntime,downtimePlan,publishDowntimeActivity,resumeDowntimePublication,verifyDMExchange,resumeDMExchange,saveCharacterReference,characterResyncPlan,applyCharacterResync,resumeCharacterResync,readReferenceExport,convertedTrainingDP,trainingConversionPlan,convertTrainingDP,trainingSkillOptions,trainingProgressionDraft,groupActors,listManagerGroups,saveManagerTeam,previewManagerRound,createManagerRound,resumeManagerRound,trackManagerRound,archiveClosedDowntime,publishPlayerLog,readPlayerLog,cancelManagerRound,cancelUnappliedDistribution,recoverDMDossier};')();
       globalThis.snapshot=api.readActor(actor,game.user,'gm');
       globalThis.initial=api.readDistribution(actor.system.background.biography,snapshot);
       globalThis.draft={amounts:{xp:2,tp:1,dp:3},entries:[{itemId:'scan',type:'skill',name:'Scan',xp:1,tp:1,direction:'add',start:api.baseline(snapshot.rows.find(r=>r.id==='scan'))}]};
@@ -1101,6 +1112,9 @@ test('DM apply confirmation can be cancelled and post-update export contains the
     globalThis.confirmResult=false;globalThis.confirmPrompt='';foundry.applications.api.DialogV2={confirm:async options=>{confirmPrompt=options.content;return confirmResult;}};
     await api.initializeDMPack();await api.migrateDMDossier(actor);writes.length=0;globalThis.app=new api.GMProgressionApplication({actorId:'a'});app.screen='progression';await app.render();
   });
+  assert.equal(await page.locator('[data-apply]').isVisible(),false);
+  await page.locator('[data-screen-tab=summary]').click();
+  assert.match(await page.locator('.kp-validation').innerText(),/Scan/);
   await page.locator('[data-apply]').click();assert.equal(await page.evaluate(()=>itemWrites.length),0);
   assert.match(await page.evaluate(()=>confirmPrompt),/Have you exported a backup/);
   await page.locator('[data-export-after]').check();await page.evaluate(()=>{confirmResult=true;});await page.locator('[data-apply]').click();
@@ -1564,6 +1578,8 @@ test('interrupted reference restore resumes absolute targets and stale previews 
 test('Summary can preview and cancel a restore then repair damaged exchange notes by accepting the current sheet',async()=>fixture(async page=>{
   await setupReferenceActor(page);
   await page.evaluate(async()=>{globalThis.confirmResult=false;foundry.applications.api.DialogV2={confirm:async()=>confirmResult};globalThis.app=new api.GMProgressionApplication({actorId:'a'});await app.render();globalThis.referenceCount=api.dmDossiers.get(actor.uuid).data.characterBackups.length;globalThis.referenceSource=JSON.stringify(actor.toObject());});
+  await page.locator('[data-manager-mode=character]').click();
+  await page.locator('[data-screen-tab=maintenance]').click();
   await page.locator('[data-preview-reference]').click();assert.equal(await page.evaluate(()=>JSON.stringify(actor.toObject())===referenceSource&&api.dmDossiers.get(actor.uuid).data.characterBackups.length===referenceCount),true);
   await page.evaluate(async()=>{actor.system.background.biography=actor.system.background.biography.replace('<td>Format</td><td>6</td>','<td>Format</td><td>99</td>');await app.refresh();confirmResult=true;});
   assert.equal(await page.locator('[data-reference-mode]').count(),1);
@@ -1575,10 +1591,12 @@ test('DM imports a native export through the Summary file chooser and stores its
   await setupReferenceActor(page);
   const exported=await page.evaluate(()=>{const data=actor.toObject();data.system.characteristics.strength.value=12;data.items.find(i=>i._id==='scan').system.gainedChance=50;data.items.find(i=>i._id==='scan').system.chance=80;return JSON.stringify(data);});
   await page.evaluate(async()=>{foundry.applications.api.DialogV2={confirm:async()=>true};globalThis.app=new api.GMProgressionApplication({actorId:'a'});await app.render();});
+  await page.locator('[data-manager-mode=character]').click();
+  await page.locator('[data-screen-tab=maintenance]').click();
   await page.locator('[data-reference-mode]').selectOption('export');await page.locator('[data-import-reference]').setInputFiles({name:'Koronil native.json',mimeType:'application/json',buffer:Buffer.from(exported)});await page.locator('[data-preview-reference]').click();
   await page.waitForFunction(()=>actor.system.characteristics.strength.value===12&&!api.dmDossiers.get(actor.uuid).data.resynchronizationPending);
   assert.equal(await page.evaluate(()=>actor.items[0].system.gainedChance),50);
-  const css=['progression.css','distribution.css','player.css'].map(name=>readFileSync(new URL(`../koronil-progression/styles/${name}`,import.meta.url),'utf8')).join('\n');await page.addStyleTag({content:`body {font:16px Arial;background:#eee;color:#222;} input,button,select {font:inherit;box-sizing:border-box;} ${css}`});await page.evaluate(()=>{app.element.className='koronil-progression kp-player-v04';app.element.style.cssText='height:1000px;width:1100px;padding:16px;box-sizing:border-box';document.querySelector('[data-screen=summary]').scrollTop=document.querySelector('.kp-reference-manager').offsetTop;});await page.screenshot({path:'analysis/reference-manager-v0.13.0.png',fullPage:true});
+  const css=['progression.css','distribution.css','player.css'].map(name=>readFileSync(new URL(`../koronil-progression/styles/${name}`,import.meta.url),'utf8')).join('\n');await page.addStyleTag({content:`body {font:16px Arial;background:#eee;color:#222;} input,button,select {font:inherit;box-sizing:border-box;} ${css}`});await page.evaluate(()=>{app.element.className='koronil-progression kp-player-v04';app.element.style.cssText='height:1000px;width:1100px;padding:16px;box-sizing:border-box';document.querySelector('[data-screen=maintenance]').scrollTop=document.querySelector('.kp-reference-manager').offsetTop;});await page.screenshot({path:'analysis/reference-manager-v0.13.0.png',fullPage:true});
 },true));
 test('complete character snapshots use five FIFO entries without nesting backups and stay private from the PC',async()=>fixture(async page=>{
   await setupReferenceActor(page);
@@ -1668,4 +1686,278 @@ test('XP-only application keeps and verifies the full downtime collection and re
     await api.saveReadableDistribution(actor,game.user,'gm',saved.draft,saved.fingerprint);const tx=await api.applyProgression(actor),data=api.dmDossiers.get(actor.uuid).data,ref=data.characterBackups.find(b=>b.id===data.characterReference);
     return {before,after:api.privateDowntime(actor).activities,plan:tx.plan.downtimeChanges,reference:ref.privateData.downtime.activities,history:ref.privateData.progression.history.at(-1).id,id:tx.id};
   });assert.deepEqual(result.after,result.before);assert.deepEqual(result.reference,result.after);assert.deepEqual(result.plan.after,result.after);assert.deepEqual(result.plan.changes,[]);assert.equal(result.history,result.id);
+},true));
+async function setupRoundTeam(page) {
+  await page.evaluate(async()=>{
+    const second={...actor,id:'b',uuid:'Actor.b',name:'Second',system:structuredClone(actor.system),items:structuredClone(actor.items)};
+    const third={...actor,id:'c',uuid:'Actor.c',name:'Third',system:structuredClone(actor.system),items:structuredClone(actor.items)};
+    for(const member of [second,third]){
+      member.toObject=function(){return structuredClone({_id:this.id,name:this.name,type:this.type,system:this.system,items:this.items,flags:this.flags??{},ownership:{default:0}});};
+      member.update=async function(patch){for(const [path,value]of Object.entries(patch)){const keys=path.split('.');let node=this;for(const key of keys.slice(0,-1)){node[key]??={};node=node[key];}node[keys.at(-1)]=structuredClone(value);}return this;};
+    }
+    globalThis.teamActors=[actor,second,third];game.actors=teamActors;game.actors.get=id=>teamActors.find(a=>a.id===id);
+    await api.initializeDMPack();
+    for(const member of teamActors)await api.migrateDMDossier(member);
+  });
+}
+test('DM team preview blocks occupied characters and sends overrides and seasonal rewards without changing the PC app',async()=>fixture(async page=>{
+  await setupRoundTeam(page);
+  await page.evaluate(async()=>{
+    const third=teamActors[2],notes=third.system.background.biography,loaded=api.readReadableDistribution(notes,api.readPlayerActor(third,game.user,'gm'));
+    await api.saveReadableDistribution(third,game.user,'gm',{amounts:{xp:9,tp:0,dp:0},entries:[]},loaded.fingerprint);
+    globalThis.occupiedNotes=third.system.background.biography;
+    globalThis.app=new api.GMProgressionApplication({actorId:'a'});await app.render();
+  });
+  await page.locator('[data-manager-mode=teams]').click();
+  await page.locator('[name=teamName]').fill('Pavis');
+  for(const id of ['a','b','c'])await page.locator(`[name=member][value="Actor.${id}"]`).check();
+  await page.getByRole('button',{name:'Save team',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-team-edit]')?.value);
+  await page.locator('[data-manager-mode=rounds]').click();
+  await page.locator('[name=roundName]').fill('Earth reward');
+  await page.locator('[name=xp]').fill('5');await page.locator('[name=tp]').fill('2');await page.locator('[name=dp]').fill('3');
+  await page.getByLabel('XP for Second').fill('6');
+  await page.locator('[data-round-season]').selectOption('Earth');
+  await page.locator('[data-round-season-add]').click();
+  await page.getByRole('button',{name:'Preview distribution',exact:true}).click();
+  await page.locator('[data-round-publish]').waitFor();
+  assert.equal(await page.locator('[data-round-publish]').isDisabled(),true);
+  assert.match(await page.locator('[data-round-preview]').innerText(),/Existing distribution/);
+  await page.getByLabel('Include Third').uncheck();
+  await page.getByRole('button',{name:'Preview distribution',exact:true}).click();
+  await page.locator('[data-round-publish]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-round-tracking]')?.textContent.includes('Awaiting player'));
+  const result=await page.evaluate(async()=>{
+    const read=member=>api.readReadableDistribution(member.system.background.biography,api.readPlayerActor(member,game.user,'gm'));
+    const groups=await api.listManagerGroups(),round=groups.find(g=>g.kind==='round'),team=groups.find(g=>g.kind==='team');
+    await api.saveManagerTeam({id:team.id,revision:team.revision,name:'New name',actorUuids:['Actor.c']});
+    const report=await api.trackManagerRound(round.id),second=teamActors[1];
+    return {third:teamActors[2].system.background.biography===occupiedNotes,amounts:[read(actor).draft.amounts,read(second).draft.amounts],reward:read(second).draft.seasons[0],format:read(second).format,statuses:report.rows.map(r=>r.status),teamAtSend:report.teamName,privateOnly:!second.system.background.biography.includes(round.name)&&!second.flags.world.companionManager.distributionRound,excluded:report.excluded.map(r=>r.uuid)};
+  });
+  assert.equal(result.third,true);assert.equal(result.format,6);assert.equal(result.reward.season,'Earth');assert.equal(result.reward.choice,'pending');
+  assert.deepEqual(result.amounts,[{xp:5,tp:2,dp:3},{xp:6,tp:2,dp:3}]);
+  assert.deepEqual(result.statuses,['Awaiting player','Awaiting player']);assert.equal(result.teamAtSend,'Pavis');assert.equal(result.privateOnly,true);assert.deepEqual(result.excluded,['Actor.c']);
+  await page.evaluate(()=>{game.user={id:'player',isGM:false};globalThis.pc=new api.PlayerProgressionApplication({actorId:'b'});return pc.render();});
+  assert.equal(await page.locator('[data-manager-mode]').count(),3);
+  assert.equal(await page.locator('input[data-budget=xp]').last().inputValue(),'6');
+},true));
+
+test('group retry resumes publication and identifies applied requests without double awarding',async()=>fixture(async page=>{
+  await setupRoundTeam(page);
+  const result=await page.evaluate(async()=>{
+    const second=teamActors[1],team=await api.saveManagerTeam({name:'Team',actorUuids:[actor.uuid,second.uuid]});
+    const round=await api.createManagerRound(await api.previewManagerRound({teamId:team.id,name:'XP run',amounts:{xp:2,tp:0,dp:0},seasonList:[]}));
+    const update=second.update;let fail=true;
+    second.update=async function(patch){if(fail&&patch['system.background.biography']){fail=false;throw new Error('Simulated network interruption');}return update.call(this,patch);};
+    await api.resumeManagerRound(round.id);
+    const interrupted=(await api.trackManagerRound(round.id)).rows.map(r=>r.status);
+    const firstNotes=actor.system.background.biography;
+    await api.resumeManagerRound(round.id);await api.resumeManagerRound(round.id);
+    const unchangedFirst=actor.system.background.biography===firstNotes;
+    const read=(who,role)=>api.readReadableDistribution(actor.system.background.biography,api.readPlayerActor(actor,who,role));
+    const player={id:'player',isGM:false},loaded=read(player,'player');
+    await api.saveReadableDistribution(actor,player,'player',{...loaded.draft,entries:draft.entries.map(entry=>({...entry,tp:0}))},loaded.fingerprint);
+    const requested=(await api.trackManagerRound(round.id)).rows.map(r=>r.status);
+    actor.updateEmbeddedDocuments=async (type,patches)=>{for(const patch of patches){const item=actor.items.find(i=>i.id===patch._id);for(const [key,val]of Object.entries(patch))if(key.startsWith('system.'))item.system[key.slice(7)]=val;if(item.type==='skill')item.system.chance=item.system.baseChance+item.system.gainedChance+item.system.categoryMod;}};
+    await api.loadDMDossier(actor);await api.applyProgression(actor);
+    const applied=(await api.trackManagerRound(round.id)).rows.map(r=>r.status);
+    const after=actor.system.background.biography;await api.resumeManagerRound(round.id);
+    return {interrupted,requested,applied,unchangedFirst,unchangedAfter:after===actor.system.background.biography,points:read(game.user,'gm').draft.amounts,gained:actor.items[0].system.gainedChance};
+  });
+  assert.deepEqual(result.interrupted,['Awaiting player','Send interrupted']);
+  assert.deepEqual(result.requested,['Request saved','Awaiting player']);
+  assert.deepEqual(result.applied,['Applied','Awaiting player']);
+  assert.equal(result.unchangedFirst,true);assert.equal(result.unchangedAfter,true);
+  assert.deepEqual(result.points,{xp:0,tp:0,dp:0});assert.equal(result.gained,50);
+},true));
+
+test('cancelling a team distribution preserves applied changes, clears pending wishes, and resumes safely after interruption',async()=>fixture(async page=>{
+  await setupRoundTeam(page);
+  const result=await page.evaluate(async()=>{
+    const [first,second,third]=teamActors,team=await api.saveManagerTeam({name:'Team',actorUuids:teamActors.map(member=>member.uuid)});
+    const round=await api.createManagerRound(await api.previewManagerRound({teamId:team.id,name:'Test round',amounts:{xp:2,tp:0,dp:1},seasonList:[]}));
+    await api.resumeManagerRound(round.id);
+    const saveWish=async member=>{
+      const player={id:'pc',isGM:false},html=member.system.background.biography,snap=api.readPlayerActor(member,player);
+      const saved=api.readReadableDistribution(html,snap);
+      await api.saveReadableDistribution(member,player,'player',{...saved.draft,entries:draft.entries.map(entry=>({...entry,tp:0}))},saved.fingerprint);
+    };
+    await saveWish(first);await saveWish(second);
+    first.updateEmbeddedDocuments=async (type,patches)=>{for(const patch of patches){const item=first.items.find(i=>i.id===patch._id);for(const [key,val]of Object.entries(patch))if(key.startsWith('system.'))item.system[key.slice(7)]=val;if(item.type==='skill')item.system.chance=item.system.baseChance+item.system.gainedChance+item.system.categoryMod;}};
+    await api.loadDMDossier(first);await api.applyProgression(first);
+    const update=second.update;let fail=true;
+    second.update=async function(patch){if(fail&&patch['system.background.biography']){fail=false;throw new Error('Cancel interrupted');}return update.call(this,patch);};
+    await api.cancelManagerRound(round.id);
+    const partial=(await api.trackManagerRound(round.id)).rows.map(row=>row.status);
+    let resendBlocked=false;try{await api.resumeManagerRound(round.id);}catch{resendBlocked=true;}
+    await api.cancelManagerRound(round.id);
+    await api.cancelManagerRound(round.id);
+    const reread=member=>api.readReadableDistribution(member.system.background.biography,api.readPlayerActor(member,game.user,'gm'));
+    return {partial,final:(await api.trackManagerRound(round.id)).rows.map(row=>row.status),resendBlocked,gained:first.items[0].system.gainedChance,second:reread(second).draft,third:reread(third).draft.amounts,log:api.dmDossiers.get(second.uuid).data.distributionCancellations};
+  });
+  assert.deepEqual(result.partial,['Applied','Cancellation pending','Cancelled']);
+  assert.deepEqual(result.final,['Applied','Cancelled','Cancelled']);assert.equal(result.resendBlocked,true);assert.equal(result.gained,50);
+  assert.deepEqual(result.second.amounts,{xp:0,tp:0,dp:0});assert.deepEqual(result.third,{xp:0,tp:0,dp:0});
+  assert.equal(result.second.entries.length,0);assert.equal(result.log.length,1);assert.equal(result.log[0].entries.length,1);
+},true));
+
+test('a deleted DM dossier can be rebuilt from a validated backup without restoring the Actor snapshot',async()=>fixture(async page=>{
+  await setupSeasonActor(page);
+  const result=await page.evaluate(async()=>{
+    await api.initializeDMPack();await api.migrateDMDossier(actor);
+    const activity={id:'example',title:'Private task',type:'project',invested:1,required:4,showRequired:false,description:'Work',response:'Progress',secret:'Keep this secret',status:'open',revision:'activity-one',history:[]};
+    await api.saveDMDossier(actor,{downtime:{schema:1,activities:[activity]},progression:{schema:1,active:null,history:[],statTicks:{power:3}}});
+    const snap=api.readPlayerActor(actor,game.user,'gm'),saved=api.readReadableDistribution(actor.system.background.biography,snap);
+    await api.saveReadableDistribution(actor,game.user,'gm',{amounts:{xp:2,tp:0,dp:0},entries:[],downtime:{activities:[{id:activity.id,title:activity.title,type:activity.type,invested:activity.invested,required:null,description:activity.description,response:activity.response,status:activity.status,revision:activity.revision}],requests:[]}},saved.fingerprint);
+    const current=api.dmDossiers.get(actor.uuid),oldId=current.document.id;
+    await current.document.updateEmbeddedDocuments('JournalEntryPage',[{_id:current.document.pages.find(p=>p.name==='Private notes').id,'text.content':'<p>Private backup note</p>'}]);
+    await api.exportGMCharacter(actor,game.user);
+    privatePack.deleteTestDocument(oldId);
+    actor.system.background.biography+='<p>Current prose outside Manager blocks</p>';
+    actor.system.characteristics.strength.value=13;
+    const before=JSON.stringify(actor.system);
+    let rejected=false;try{await api.recoverDMDossier(actor,{backup:{...exported,actor:{...exported.actor,_id:'wrong'}}});}catch{rejected=true;}
+    const restored=await api.recoverDMDossier(actor,{backup:exported}),data=api.dmDossiers.get(actor.uuid).data;
+    api.verifyDMExchange(actor);
+    return {mode:restored.mode,changedId:restored.document.id!==oldId,linked:actor.flags.world.companionManager.dossier.id===restored.document.id,sameSheet:before===JSON.stringify(actor.system),rejected,secret:data.downtime.activities[0].secret,ticks:data.progression.statTicks.power,notes:restored.document.pages.find(p=>p.name==='Private notes').text.content};
+  });
+  assert.deepEqual(result,{mode:'backup',changedId:true,linked:true,sameSheet:true,rejected:true,secret:'Keep this secret',ticks:3,notes:'<p>Private backup note</p>'});
+},true));
+
+test('dossier repair recreates missing pages and rebuilds public data when a dossier is damaged',async()=>fixture(async page=>{
+  const result=await page.evaluate(async()=>{
+    await api.initializeDMPack();await api.migrateDMDossier(actor);
+    const original=api.dmDossiers.get(actor.uuid).document;
+    original.pages=original.pages.filter(page=>page.name!=='Progression history');
+    const repaired=await api.recoverDMDossier(actor);
+    const same=repaired.document.id===original.id&&repaired.document.pages.some(page=>page.name==='Progression history');
+    const snap=api.readPlayerActor(actor,game.user,'gm'),saved=api.readReadableDistribution(actor.system.background.biography,snap);
+    const activity={id:'converted',title:'Training',type:'training',invested:3,required:null,description:'Practice',response:'',status:'open',revision:'visible-rev',convertedDP:2};
+    await api.saveReadableDistribution(actor,game.user,'gm',{amounts:{xp:2,tp:0,dp:0},entries:[],downtime:{activities:[activity],requests:[]}},saved.fingerprint);
+    original.flags.world.companionManagerDM.progression=null;
+    const before=actor.system.background.biography;
+    const rebuilt=await api.recoverDMDossier(actor),data=api.dmDossiers.get(actor.uuid).data;
+    return {same,rebuilt:rebuilt.mode,notes:before===actor.system.background.biography,oldKept:Boolean(await privatePack.getDocument(original.id)),converted:api.convertedTrainingDP(data.downtime.activities[0]),secret:data.downtime.activities[0].secret};
+  });
+  assert.deepEqual(result,{same:true,rebuilt:'public',notes:true,oldKept:true,converted:2,secret:''});
+},true));
+
+test('journal verification accepts equivalent HTML, deduplicates real warnings and preserves complete private references',async()=>fixture(async page=>{
+  const result=await page.evaluate(async()=>{
+    await api.initializeDMPack();await api.migrateDMDossier(actor);
+    const dossier=api.dmDossiers.get(actor.uuid).document;
+    const history=()=>dossier.pages.find(page=>page.name==='Progression history');
+    const privateNote=dossier.pages.find(page=>page.name==='Private notes');
+    privateNote.text.content='<p>Private &amp; untouched</p>';
+    const update=dossier.updateEmbeddedDocuments.bind(dossier);
+    let writes=0,mode='normalize';
+    dossier.updateEmbeddedDocuments=async (type,updates)=>{
+      writes++;
+      return update(type,updates.map(patch=>{
+        const html=patch['text.content'];
+        if(mode==='drop')return {...patch,'text.content':'<p>Wrong text</p>'};
+        const body=new DOMParser().parseFromString(html,'text/html').body;
+        for(const pre of body.querySelectorAll('pre')) {
+          const code=document.createElement('code');code.append(...pre.childNodes);pre.append(code);
+        }
+        return {...patch,'text.content':body.innerHTML.replaceAll('<br>','<br />').replaceAll("'",'&#39;').replaceAll('><h3','>\n<h3')};
+      }));
+    };
+    errors.length=0;
+    history().text.content='<p>Stale page</p>';
+    await api.loadDMDossier(actor);await api.loadDMDossier(actor);
+    const equivalent={writes,warnings:errors.length};
+    privatePack.locked=true;await api.loadDMDossier(actor);privatePack.locked=false;
+    const lockedWarnings=errors.length;
+    mode='drop';history().text.content='<p>Stale again</p>';
+    await api.saveDMDossier(actor,{exports:[]});await api.loadDMDossier(actor);
+    const realWarnings=[...errors];
+    mode='normalize';await api.loadDMDossier(actor);
+    const refs=api.dmDossiers.get(actor.uuid).data.characterBackups;
+    return {equivalent,lockedWarnings,realWarnings,privateNote:privateNote.text.content,refs:refs.length,items:refs[0].actor.items.length,summaryOnly:!dossier.pages.find(page=>page.name==='Character backups').text.content.includes('Complete saved Actor JSON')};
+  });
+  assert.deepEqual(result.equivalent,{writes:1,warnings:0});
+  assert.equal(result.lockedWarnings,0);
+  assert.equal(result.realWarnings.length,1);assert.match(result.realWarnings[0],/Private data saved.*Progression history/);
+  assert.equal(result.privateNote,'<p>Private &amp; untouched</p>');assert.equal(result.refs,1);assert.equal(result.items,4);assert.equal(result.summaryOnly,true);
+},true));
+
+test('DM archives selected closed results, keeps full private history, and later progression does not republish them',async()=>fixture(async page=>{
+  await setupDMPack(page);
+  const result=await page.evaluate(async()=>{
+    await api.initializeDMPack();await api.migrateDMDossier(actor);
+    const make=(id,status)=>({id,title:'Task '+id,type:'project',invested:1,required:5,showRequired:false,description:'Objective',response:'Result '+id,secret:'Secret '+id,status,revision:'rev-'+id,history:[{dp:1,invested:1}]});
+    const activities=[make('archive','complete'),make('keep','failed'),make('open','open')];
+    const publicRows=activities.map(({showRequired,secret,history,...a})=>({...a,required:null}));
+    await api.saveDMDossier(actor,{downtime:{schema:1,activities}});
+    const read=()=>api.readReadableDistribution(actor.system.background.biography,api.readPlayerActor(actor,game.user,'gm'));
+    await api.saveReadableDistribution(actor,game.user,'gm',{amounts:{xp:2,tp:0,dp:0},entries:draft.entries.map(e=>({...e,tp:0})),downtime:{activities:publicRows,requests:[]}},read().fingerprint);
+    let activeBlocked=false;try{await api.archiveClosedDowntime(actor,['open'],read().fingerprint);}catch{activeBlocked=true;}
+    await api.archiveClosedDowntime(actor,['archive'],read().fingerprint);
+    const afterArchive=read().draft;
+    actor.updateEmbeddedDocuments=async (type,patches)=>{for(const patch of patches){const item=actor.items.find(i=>i.id===patch._id);for(const [key,val]of Object.entries(patch))if(key.startsWith('system.'))item.system[key.slice(7)]=val;if(item.type==='skill')item.system.chance=item.system.baseChance+item.system.gainedChance+item.system.categoryMod;}};
+    await api.applyProgression(actor);
+    const afterApply=read().draft,privateAfter=api.privateDowntime(actor);
+    await api.publishDowntimeActivity(actor,'archive',{status:'open'},read().fingerprint);
+    return {activeBlocked,afterArchive:afterArchive.downtime.activities.map(a=>a.id),afterApply:afterApply.downtime.activities.map(a=>a.id),wishes:afterArchive.entries.length,privateAfter,reopened:read().draft.downtime.activities.map(a=>a.id)};
+  });
+  assert.equal(result.activeBlocked,true);
+  assert.deepEqual(result.afterArchive,['keep','open']);assert.deepEqual(result.afterApply,['keep','open']);
+  assert.equal(result.wishes,1);assert.deepEqual(result.privateAfter.archivedIds,['archive']);
+  assert.equal(result.privateAfter.activities[0].secret,'Secret archive');assert.equal(result.privateAfter.activities[0].history[0].dp,1);
+  assert.deepEqual(result.reopened,['archive','keep','open']);
+},true));
+
+test('player logbook publishes balances and public results only, retains older results and revokes an unassigned reader',async()=>fixture(async page=>{
+  const result=await page.evaluate(async()=>{
+    const owner={id:'owner',isGM:false,name:'Owner'},other={id:'other',isGM:false,name:'Other'};
+    game.users=[game.user,owner,other];actor.ownership={default:3,owner:3};
+    game.journal={contents:[]};
+    foundry.documents.JournalEntry={create:async input=>{
+      const doc=structuredClone(input);doc.pages.forEach((p,i)=>p.id=String(i));
+      doc.testUserPermission=(user,level)=>level==='OBSERVER'&&(doc.ownership[user.id]??doc.ownership.default)>=2;
+      doc.update=async patch=>{for(const [key,value]of Object.entries(patch)){
+        if(key.startsWith('ownership.'))throw new Error('ownership must be a mapping of user IDs and numeric permission levels');
+        else if(key==='ownership'){
+          if(Object.values(value).some(level=>!Number.isInteger(level)))throw new Error('Invalid permission level');
+          if(Object.entries(value).every(([id,level])=>doc.ownership[id]===level))return undefined;
+          Object.assign(doc.ownership,value);
+        }
+        else if(key==='flags.world.companionManagerPlayerLog')doc.flags.world.companionManagerPlayerLog=structuredClone(value);
+        else doc[key]=value;
+      }return doc;};
+      doc.updateEmbeddedDocuments=async (type,updates)=>{for(const patch of updates)doc.pages.find(page=>page.id===patch._id).text.content=patch['text.content'];return doc.pages;};
+      game.journal.contents.push(doc);return doc;
+    }};
+    await api.initializeDMPack();await api.migrateDMDossier(actor);
+    const activity={id:'task',title:'Journey',type:'project',invested:1,required:4,showRequired:false,description:'Objective',response:'First public result',secret:'Unpublished secret',status:'open',revision:'one',history:[{private:'private history'}]};
+    await api.saveDMDossier(actor,{downtime:{schema:1,activities:[activity]},progression:{schema:1,active:null,history:[{private:'private progression'}],statTicks:{power:2}}});
+    let blocked=false;try{await api.publishPlayerLog(actor,{recipients:['other']});}catch{blocked=true;}
+    await api.publishPlayerLog(actor,{recipients:['owner']});
+    const doc=game.journal.contents[0],readable=Boolean(api.readPlayerLog(actor,owner)),otherRead=Boolean(api.readPlayerLog(actor,other));
+    const old=doc.flags.world.companionManagerPlayerLog;
+    delete old.layout;
+    for(const event of old.events){delete event.description;delete event.type;delete event.required;}
+    await api.publishPlayerLog(actor);
+    const migrated=api.readPlayerLog(actor,owner).events.length;
+    await api.saveDMDossier(actor,{downtime:{schema:1,activities:[{...activity,invested:3,response:'Second public result',status:'complete'},{...activity,id:'other-task',secret:'',response:'Independent result'}],archivedIds:['task']}});
+    await api.saveCharacterReference(actor);
+    await api.saveCharacterReference(actor);
+    const visible=api.readPlayerLog(actor,owner),serialized=JSON.stringify(doc),permissions={...doc.ownership};
+    game.user=owner;
+    globalThis.app=new api.PlayerProgressionApplication({actorId:actor.id});app.screen='logbook';await app.render();
+    const logbook=app.element.querySelector('[data-screen=logbook]'),rendered=logbook.textContent;
+    const cards=[...logbook.querySelectorAll('.kp-downtime-card')].map(card=>card.querySelectorAll('li').length);
+    const journal=doc.pages.find(page=>page.name==='Downtime history').text.content;
+    game.user=game.users[0];delete actor.ownership.owner;await api.publishPlayerLog(actor);
+    await api.publishPlayerLog(actor,{recipients:[]});
+    return {readable,otherRead,blocked,permissions,ticks:visible.ticks.power,events:visible.events.map(event=>event.response),rendered,migrated,cards,journal,leaked:/Unpublished secret|private history|private progression/.test(serialized),revoked:!api.readPlayerLog(actor,owner)&&doc.ownership.owner===0};
+  });
+  assert.equal(result.blocked,true);assert.equal(result.readable,true);assert.equal(result.otherRead,false);
+  assert.deepEqual(result.permissions,{default:0,owner:2});assert.equal(result.ticks,2);
+  assert.deepEqual(result.events,['First public result','Second public result','Independent result']);assert.match(result.rendered,/POW2/);
+  assert.equal(result.migrated,1);assert.deepEqual(result.cards.sort(),[1,2]);
+  assert.match(result.rendered,/\+2 DP · 1 → 3 invested/);assert.match(result.journal,/Progress history \(2\)/);
+  assert.doesNotMatch(result.journal,/4 DP required/);
+  assert.equal(result.leaked,false);assert.equal(result.revoked,true);
 },true));

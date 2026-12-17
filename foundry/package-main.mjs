@@ -1,6 +1,6 @@
 const moduleId='companion-manager';
-const engineVersion='0.17.3';
-const packageVersion='0.17.3';
+const engineVersion='0.18.6';
+const packageVersion='0.18.6';
 function supported() {
   return String(game.version)==='14.367'&&game.system?.id==='rqg'&&game.system.version==='6.1.1';
 }
@@ -32,3 +32,18 @@ Hooks.once('ready',async()=>{
   try {await installLaunchers();}
   catch(error){ui.notifications.error('RQ compagnon Manager could not create launchers: '+error.message);console.error(moduleId,error);}
 });
+function refreshLogbookAccess(actor,{deleted=false}={}) {
+  if(!game.user.isGM||!supported())return;
+  const primary=Array.from(game.users).filter(user=>user.active&&user.isGM).sort((a,b)=>a.id.localeCompare(b.id))[0];
+  if(primary&&primary.id!==game.user.id)return;
+  const logs=(game.journal?.contents??[]).filter(doc=>doc.flags?.world?.companionManagerPlayerLog?.actorUuid===actor.uuid);
+  for(const log of logs){
+    const current=log.ownership??{};
+    const ownership={...Object.fromEntries(Object.entries(current).map(([id,level])=>[id,!deleted&&actor.ownership?.[id]===3&&level===2?2:0])),default:0};
+    if(Object.entries(ownership).some(([id,level])=>current[id]!==level))void log.update({ownership}).then(()=>{
+      if(log.ownership?.default!==0||Object.keys({...log.ownership,...ownership}).some(id=>(log.ownership?.[id]??0)!==(ownership[id]??0)))throw new Error('Permission update refused.');
+    }).catch(()=>ui.notifications.warn('Update the player logbook permissions manually in the Journal directory.'));
+  }
+}
+Hooks.on?.('updateActor',(actor,changes)=>{if(changes.ownership||Object.keys(changes).some(key=>key.startsWith('ownership.')))refreshLogbookAccess(actor);});
+Hooks.on?.('deleteActor',actor=>refreshLogbookAccess(actor,{deleted:true}));

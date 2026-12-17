@@ -1,0 +1,19 @@
+.kp-character-mode, .kp-group-panel { flex: 1; min-height: 0; }
+.kp-character-mode { display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+.kp-group-panel { overflow: auto; padding: 4px 10px 12px; }
+.kp-group-panel h3 { margin: 12px 0 8px; }
+.kp-group-panel details { padding: 10px; border: 1px solid var(--color-border-light-primary,#999); border-radius: 6px; }
+.kp-group-panel summary { cursor: pointer; font-weight: bold; }
+.kp-group-panel form { display: grid; gap: 8px; margin: 10px 0; }
+.kp-group-line, .kp-team-members { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+.kp-group-line label { display: grid; gap: 4px; }
+.kp-group-panel input[type=number] { width: 7em; max-width: 100%; }
+.kp-team-members label { display: flex; gap: 5px; align-items: center; }
+.kp-team-members { max-height: 250px; overflow: auto; }
+.kp-group-table { overflow: auto; margin: 8px 0; }
+.kp-group-table table { width: 100%; min-width: 670px; }
+.koronil-progression.kp-player-v04 .kp-character-mode .kp-season-rewards,
+.kp-group-panel [data-round-seasons] { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding-bottom: 5px; max-width: 100%; }
+.kp-character-mode .kp-season-rewards .kp-season-row { flex: 0 0 260px; gap: 6px; }
+.kp-group-panel [data-round-seasons] > button { flex: 0 0 auto; white-space: nowrap; }
+.kp-season-inline { white-space: nowrap; overflow-x: auto; }

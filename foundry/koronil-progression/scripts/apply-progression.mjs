@@ -7,7 +7,7 @@ import { validateSeasonTraining, progressionMarkdown } from './season-training.m
 import { managerState, dmDossiers } from './manager-state.mjs';
 import { persistManagerState } from './dm-compendium.mjs';
 
-import { downtimePlan, applyDowntimePlan, verifyDowntimePlan } from './downtime-dm.mjs';
+import { downtimePlan, applyDowntimePlan, verifyDowntimePlan, sharedDowntimeActivities } from './downtime-dm.mjs';
 import { publicDowntimeActivity } from './downtime-rules.mjs';
 const transactionPath='flags.world.companionManager';
 const inFlight=new Set();
@@ -29,15 +29,15 @@ async function finishPrivateCleanup(actor,tx,user) {
   if(current.revision!==tx.clearedRevision){checkNativeNotesSideEffects(actor);if(!await actor.update({'system.background.biography':tx.cleanupNotes}))throw new Error('Request cleanup failed. Resume the update.');}
   const published=readReadableDistribution(actor.system.background.biography,readPlayerActor(actor,user,'gm'));
   if(published.revision!==tx.clearedRevision||published.draft.entries.length||(published.draft.seasons??[]).length||Object.values(published.draft.amounts).some(value=>value!==0)||(published.draft.downtime?.requests??[]).length)throw new Error('Final publication could not be verified. Resume the update.');
-  if(tx.plan.downtimeChanges&&JSON.stringify(published.draft.downtime?.activities)!==JSON.stringify(tx.plan.downtimeChanges.after.map(publicDowntimeActivity)))throw new Error('Published downtime does not match the complete DM dossier. Resume the update.');
+  if(tx.plan.downtimeChanges&&JSON.stringify(published.draft.downtime?.activities)!==JSON.stringify(sharedDowntimeActivities(tx.plan.downtimeChanges.after,tx.plan.downtimeChanges.archivedIds)))throw new Error('Published downtime does not match the DM dossier. Resume the update.');
   const completed={...tx,status:'complete',completedAt:new Date().toISOString()};delete completed.cleanupNotes;
   const store=transactionStore(actor);store.active=null;if(!store.history.some(entry=>entry.id===tx.id))store.history.push(completed);
-  await recordDMExchange(actor);await persistManagerState(actor,store);return completed;
+  await recordDMExchange(actor,{clearRound:true});await persistManagerState(actor,store);return completed;
 }
 export function progressionPlan(actor,user=game.user) {
   requireGM(user);verifyDMExchange(actor);
-  if(dmDossiers.get(actor.uuid)?.data.characteristicPending)throw new Error('Recover the interrupted characteristic update in Summary first.');
-  if(dmDossiers.get(actor.uuid)?.data.downtimePending)throw new Error('Recover downtime publication in Summary first.');
+  if(dmDossiers.get(actor.uuid)?.data.characteristicPending)throw new Error('Recover the interrupted characteristic update in Maintenance first.');
+  if(dmDossiers.get(actor.uuid)?.data.downtimePending)throw new Error('Recover downtime publication in Maintenance first.');
   checkNativeNotesSideEffects(actor);
   const snapshot=readPlayerActor(actor,user,'gm');
   const saved=readReadableDistribution(actor.system.background.biography,snapshot);
@@ -66,7 +66,8 @@ export function progressionPlan(actor,user=game.user) {
   }
   const styleChecks=[...styleMembers].map(id=>({id,baseBefore:savedField(itemById(actor,id),'baseChance'),fullAfter:projected.get(id).full,rawAfter:projected.get(id).raw}));
   const summaryDraft=downtimeChanges?{...draft,downtime:{...draft.downtime,activities:downtimeChanges.after.map(publicDowntimeActivity)}}:draft;
-  return {actorUuid:actor.uuid,revision:saved.revision,fingerprint:saved.fingerprint,draft,balances,changes,styleChecks,statChanges,downtimeChanges,markdownSummary:progressionMarkdown(summaryDraft,snapshot,null,downtimeChanges?.conversions??[])};
+  const distributionRound=dmDossiers.get(actor.uuid)?.data.synchronization?.distributionRound??null;
+  return {actorUuid:actor.uuid,revision:saved.revision,fingerprint:saved.fingerprint,draft,balances,changes,styleChecks,statChanges,downtimeChanges,distributionRound,markdownSummary:progressionMarkdown(summaryDraft,snapshot,null,downtimeChanges?.conversions??[])};
 }
 async function storeTransaction(actor,store) {
   requireGM();checkNativeNotesSideEffects(actor);
@@ -141,7 +142,7 @@ export async function applyProgression(actor,user=game.user,expectedFingerprint=
     store=transactionStore(actor);tx.status='verified';tx.verifiedAt=new Date().toISOString();delete tx.error;store.active=tx;await storeTransaction(actor,store);
     fence();
     const snapshot=readPlayerActor(actor,user,'gm');
-    const cleared={amounts:{xp:0,tp:0,dp:0},entries:[],...(tx.plan.draft.seasons?{seasons:[],training:tx.plan.draft.training}:{}),...(tx.plan.draft.downtime?{downtime:{activities:tx.plan.downtimeChanges?tx.plan.downtimeChanges.after.map(publicDowntimeActivity):tx.plan.draft.downtime.activities,requests:[]}}:{})};
+    const cleared={amounts:{xp:0,tp:0,dp:0},entries:[],...(tx.plan.draft.seasons?{seasons:[],training:tx.plan.draft.training}:{}),...(tx.plan.draft.downtime?{downtime:{activities:tx.plan.downtimeChanges?sharedDowntimeActivities(tx.plan.downtimeChanges.after,tx.plan.downtimeChanges.archivedIds):tx.plan.draft.downtime.activities,requests:[]}}:{})};
     const revision=globalThis.crypto?.randomUUID?.()??foundry.utils.randomID(32);
     const next=writeReadableDistribution(actor.system.background.biography,cleared,snapshot,user,tx.plan.fingerprint,revision);
     if(actor.flags?.world?.companionManager?.schema===2) {

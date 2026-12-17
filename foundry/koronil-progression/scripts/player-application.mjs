@@ -19,7 +19,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.actorId=actorId; this.states=new Map();
     this.filters={type:'skill',category:'',search:'',ticksOnly:false,sort:'category'};
   }
-  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.17.3`; }
+  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.6`; }
   loadState(snapshot) {
     try {
       const loaded=readReadableDistribution(game.actors.get(snapshot.id).system?.background?.biography,snapshot);
@@ -58,9 +58,9 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.tableObservers?.forEach(observer=>observer.disconnect());
     this.tableObservers=[];
     const root=document.createElement('div'); root.className='kp-content';
-    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.17.3</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><span class="kp-badge">Requests only</span></div>
+    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.6</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><span class="kp-badge">Requests only</span></div>
       <div class="kp-selection"><label>Character<select data-actor>${actors.map(actor=>`<option value="${esc(actor.id)}" ${actor.id===this.actorId?'selected':''}>${esc(actor.name)}</option>`).join('')||'<option>No accessible character</option>'}</select></label><button type="button" data-refresh>Refresh sheet</button></div>
-      <footer>v0.17.3 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
+      <footer>v0.18.6 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
     root.querySelector('[data-actor]').addEventListener('change',event=>{this.actorId=event.target.value;this.filters.category='';void this.refresh();});
     root.querySelector('[data-refresh]').addEventListener('click',()=>void this.refresh());
     if(!snapshot) return root;
@@ -266,6 +266,10 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     downtime.append(xp.querySelector('[data-resource=dp]'));attachDowntime(this,downtime,state,game.actors.get(snapshot.id),updateSummary);screens.set('downtime',downtime);
     const bonus=document.createElement('p');bonus.className='kp-help';bonus.dataset.seasonBonus='';xp.querySelector('[data-resource=tp]').append(bonus);
     const training=document.createElement('section');training.className='kp-screen';training.dataset.screen='training';screens.set('training',training);
+    if(this.role==='player'){
+      const logbook=document.createElement('section');logbook.className='kp-screen';logbook.dataset.screen='logbook';screens.set('logbook',logbook);
+      renderPlayerLog(logbook,game.actors.get(snapshot.id));
+    }
     const renderTraining=()=>{
       const options=characteristicOptions(snapshot,state.draft.training);
       training.innerHTML=`<h3>End of season training</h3><p>Each reward grants 2 TP or 1 characteristic tick. Rewards stack. Only the DM applies changes; characteristic values are not increased automatically.</p>
@@ -299,12 +303,12 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
         try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(textarea.value);else if(!document.execCommand('copy'))throw new Error('Copy unavailable');ui.notifications.info('Markdown summary copied.');}catch{ui.notifications.info('Summary selected. Press Ctrl+C to copy it.');}
       });fillSummary();
     }
-    const labels={progression:'XP / TP',training:'Season training',downtime:'Downtime',summary:'Summary'};
-    for(const id of ['progression','training','downtime','summary'].filter(id=>screens.has(id))) {
+    const labels={progression:'XP / TP',training:'Season training',downtime:'Downtime',logbook:'Logbook',summary:'Summary'};
+    for(const id of ['progression','training','downtime','logbook','summary'].filter(id=>screens.has(id))) {
       const screen=screens.get(id);
       if(id!=='progression')panel.insertBefore(screen,panel.querySelector('[data-state]'));
       const button=document.createElement('button');button.type='button';button.textContent=labels[id];button.dataset.screenTab=id;nav.append(button);
-      button.addEventListener('click',()=>{this.screen=id;show();});
+      button.addEventListener('click',()=>{this.screen=id;if(id==='logbook')renderPlayerLog(screen,game.actors.get(snapshot.id));show();});
     }
     const show=()=>{for(const [id,screen]of screens)screen.hidden=id!==(this.screen??'progression');for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.screenTab===(this.screen??'progression')));this.updateMarkdownSummary?.();};show();updateSummary();
   }
@@ -330,3 +334,4 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     return super.close(options);
   }
 }
+import { renderPlayerLog } from './player-log.mjs';
