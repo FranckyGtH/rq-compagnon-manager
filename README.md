@@ -20,8 +20,8 @@ Le module conserve l'identifiant `companion-manager` pour reprendre les installa
 
 ## Tutos express
 
-- [Tuto MJ](docs/tuto-mj.md) — créer une équipe, publier une distribution et valider les demandes.
-- [Tuto PJ](docs/tuto-pj.md) — répartir les XP et TP, choisir les récompenses de saison, gérer le downtime et envoyer ses souhaits.
+- [Tuto MJ](docs/tuto-mj.md) — créer un brouillon d’équipe, y rattacher les Awards, puis publier et valider la distribution.
+- [Tuto PJ](docs/tuto-pj.md) — retrouver les récompenses publiées, répartir les points, gérer le downtime et envoyer ses souhaits.
 
 ## Fonctions
 

@@ -1,6 +1,12 @@
-# RQ compagnon Manager v0.18.9 · Tuto express PJ
+# RQ compagnon Manager v0.18.15 · Tuto express PJ
 
 Ouvre la macro **RQ compagnon Manager PC (Module)** et sélectionne ton personnage dans **Character**. Si le MJ vient d’envoyer les récompenses, clique sur **Refresh** avant de commencer. Si tu as déjà des saisies en cours, la fenêtre te propose de les conserver ou de les abandonner.
+
+## Retrouver les récompenses envoyées par le MJ
+
+Après l’envoi, clique sur **Refresh**, puis ouvre **XP / TP**. En haut de cet onglet, **DM awards** liste les récompenses directes, par exemple un tick de POW, **Alchemy +5%** ou **Reputation +2%**. Le MJ les applique à la validation. Ces bonus sont gratuits et ne prennent aucun XP ni TP. Les récompenses saisonnières qui demandent un choix se trouvent dans **Season training**.
+
+Le brouillon d’équipe reste visible côté MJ jusqu’à la publication. Tu peux commencer tes choix une fois la distribution envoyée.
 
 ## 1. Choisir les récompenses de saison
 
