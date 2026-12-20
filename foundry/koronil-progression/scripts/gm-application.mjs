@@ -73,7 +73,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.lastExports=new Map();
     this.screen='summary';
   }
-  get title() { return 'RQ compagnon Manager DM · v0.18.10'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.11'; }
   loadState(snapshot) {
     requireGM();
     const active=transactionStore(game.actors.get(snapshot.id)).active;
@@ -98,7 +98,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.18.10 · Publish team rewards together; review and apply each character separately.';
+    root.querySelector('footer').textContent='v0.18.11 · Publish team rewards together; review and apply each character separately.';
     const save=root.querySelector('[data-save]');
     if(save)save.textContent='Save changes';
     const reload=root.querySelector('[data-reload]');
@@ -319,7 +319,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     show();
     const cached=dmDossiers.get(actor.uuid),linked=actor.flags?.world?.companionManager?.schema===2,ready=linked&&cached&&!this.dossierError&&Object.keys(actor.flags.world.companionManager).every(key=>['schema','dossier','active'].includes(key));
     const management=document.createElement('div');management.className='kp-manager-admin';
-    management.innerHTML=`<h3>Manager administration</h3><p>${this.dossierError?escapeHTML(this.dossierError):ready?`Private dossier ready for ${escapeHTML(actor.name)}.`:'Initialize the DM compendium and migrate this character before using the manager.'}</p><div class="kp-actions"><button type="button" data-initialize-dossier>Initialize / migrate character</button><button type="button" data-repair-pack>Repair permissions / unlock</button><button type="button" data-open-pack>Open DM compendium</button><button type="button" data-open-dossier ${ready?'':'disabled'}>Open character dossier</button><button type="button" data-reload-dossier ${linked?'':'disabled'}>Reload dossier</button>${cached?.data.synchronizationPending?'<button type="button" data-resume-sync>Recover DM synchronization</button>':''}${cached&&(cached.data.downtimePending||(actor.flags?.world?.companionManager?.active&&!cached.data.progression.active&&!cached.data.characteristicPending&&!cached.data.synchronizationPending))?'<button type="button" data-resume-downtime>Recover publication / release lock</button>':''}${cached?.data.characteristicPending?'<button type="button" data-resume-characteristics>Recover characteristic update</button>':''}</div><p class="kp-help">One journal per character. Private pages: Identity, Characteristic ticks, Progression history, Export history, Downtime — Active / Completed / Failed, Downtime — DM, Private notes, Migration archive. Generated tracking pages are maintained by the manager; edit private downtime and notes in the dossier.</p>`;
+    management.innerHTML=`<h3>Manager administration</h3><p>${this.dossierError?escapeHTML(this.dossierError):ready?`Private dossier ready for ${escapeHTML(actor.name)}.`:'Initialize the DM compendium and migrate this character before using the manager.'}</p><div class="kp-actions"><button type="button" data-initialize-dossier>Initialize / migrate character</button><button type="button" data-repair-pack>Repair permissions / unlock</button><button type="button" data-open-pack>Open DM compendium</button><button type="button" data-open-dossier ${ready?'':'disabled'}>Open character dossier</button><button type="button" data-reload-dossier ${linked?'':'disabled'}>Reload dossier</button>${cached?.data.synchronizationPending?'<button type="button" data-resume-sync>Recover DM synchronization</button>':''}${cached&&(cached.data.downtimePending||(actor.flags?.world?.companionManager?.active&&!cached.data.progression.active&&!cached.data.characteristicPending&&!cached.data.synchronizationPending&&!cached.data.resynchronizationPending))?'<button type="button" data-resume-downtime>Recover publication / release lock</button>':''}${cached?.data.characteristicPending?'<button type="button" data-resume-characteristics>Recover characteristic update</button>':''}</div><p class="kp-help">One journal per character. Private pages: Identity, Characteristic ticks, Progression history, Export history, Downtime — Active / Completed / Failed, Downtime — DM, Private notes, Migration archive. Generated tracking pages are maintained by the manager; edit private downtime and notes in the dossier.</p>`;
     maintenance.prepend(management);
     if(linked) {
       const tools=document.createElement('details');

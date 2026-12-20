@@ -31,7 +31,7 @@ Le module conserve l'identifiant `companion-manager` pour reprendre les installa
 - Dossiers MJ privés, sauvegardes FIFO, export JSON et resynchronisation.
 - Résumé Markdown pour Obsidian.
 
-Documentation : [guide](docs/guide.md), [installation](docs/installation.md), [notes de version](docs/release-v0.18.10.md).
+Documentation : [guide](docs/guide.md), [installation](docs/installation.md), [notes de version](docs/release-v0.18.11.md).
 
 ## Développement
 
@@ -49,7 +49,7 @@ Pour utiliser un navigateur déjà installé pendant les tests : `RQ_TEST_BROWSE
 
 ## Versions
 
-La publication d'un tag correspondant à la version de package.json lance les contrôles et publie les fichiers de la Release si ceux-ci réussissent. Version courante `v0.18.10`.
+La publication d'un tag correspondant à la version de package.json lance les contrôles et publie les fichiers de la Release si ceux-ci réussissent. Version courante `v0.18.11`.
 
 Avant une prochaine version, mettre à jour package.json, les versions des générateurs et de package-main.mjs, les tests du paquet et les notes de version utilisées par le workflow. Vérifier le cycle complet dans Foundry avant de publier une version stable.
 

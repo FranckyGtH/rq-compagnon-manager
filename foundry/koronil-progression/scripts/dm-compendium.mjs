@@ -12,6 +12,11 @@ export const dmPackId='world.companion-manager-dm';
 const dmPages=['Identity','Character backups','Characteristic ticks','Progression history','Export history','Downtime — DM','Downtime — Active','Downtime — Completed','Downtime — Failed','Private notes','Migration archive'];
 const privateOwnership={PLAYER:'NONE',TRUSTED:'NONE',ASSISTANT:'OWNER',GAMEMASTER:'OWNER'};
 const copyDM=value=>JSON.parse(JSON.stringify(value));
+function canonicalDossier(value) {
+  if(Array.isArray(value))return value.map(canonicalDossier);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalDossier(value[key])]));
+  return value;
+}
 const dossierBusy=new Set();
 const dossierPageWarnings=new Map();
 function reportDossierPageFailure(actor,message,error) {
@@ -196,10 +201,11 @@ export async function saveDMDossier(actor,changes) {
   const current=dossierData(await pack.getDocument(cached.document.id),actor);
   if(current.revision!==cached.data.revision)throw new Error('Another DM changed this dossier. Reload it in Maintenance.');
   const data={...current,...copyDM(changes),updatedAt:new Date().toISOString(),revision:foundry.utils.randomID(32)};
-  const result=await cached.document.update({'flags.world.companionManagerDM':data});
+  // Restoring an older reference can intentionally remove nested keys.
+  const result=await cached.document.update({'flags.world.companionManagerDM':_replace(data)});
   if(!result)throw new Error('Private DM dossier could not be saved.');
   const verified=dossierData(await pack.getDocument(cached.document.id),actor);
-  if(JSON.stringify(verified)!==JSON.stringify(data))throw new Error('Private DM dossier verification failed. Reload before retrying.');
+  if(JSON.stringify(canonicalDossier(verified))!==JSON.stringify(canonicalDossier(data)))throw new Error('Private DM dossier verification failed. Reload before retrying.');
   dmDossiers.set(actor.uuid,{document:cached.document,data:verified});
   try{await refreshDMDossierPages(actor,cached.document,verified);}catch(error){reportDossierPageFailure(actor,'Private data saved; generated journal pages need attention. ',error);}
   return verified;

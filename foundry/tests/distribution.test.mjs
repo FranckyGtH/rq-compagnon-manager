@@ -297,8 +297,13 @@ async function setupCharacteristicActor(page) {
 async function setupDMPack(page) {
   await page.evaluate(()=>{
     let next=0;foundry.utils.randomID=()=>`private-${++next}`;
-    globalThis.packReads=0;globalThis.dossierWrites=0;globalThis.failDossierSave=false;
+    globalThis.packReads=0;globalThis.dossierWrites=0;globalThis.failDossierSave=false;globalThis.reorderDossierKeys=false;
     const clone=value=>JSON.parse(JSON.stringify(value));
+    const replacement=Symbol('Foundry forced replacement');
+    globalThis._replace=value=>new Proxy(value,{get:(target,key)=>key===replacement?target:target[key],getOwnPropertyDescriptor:(target,key)=>key===replacement?{configurable:true,value:target}:Object.getOwnPropertyDescriptor(target,key)});
+    const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+    const merge=(before,after)=>Object.fromEntries(Object.entries({...before,...after}).map(([key,value])=>[key,isObject(before[key])&&isObject(after[key])?merge(before[key],after[key]):value]));
+    const reorder=value=>Array.isArray(value)?value.map(reorder):isObject(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,reorder(value[key])])):value;
     const set=(target,path,value)=>{const parts=path.split('.');for(const key of parts.slice(0,-1)){target[key]??={};target=target[key];}const key=parts.at(-1);if(key.startsWith('-='))delete target[key.slice(2)];else target[key]=clone(value);};
     const documents=new Map();game.packs=new Map();
     globalThis.privatePack={collection:api.dmPackId,documentName:'JournalEntry',ownership:{PLAYER:'NONE',TRUSTED:'NONE',ASSISTANT:'OWNER',GAMEMASTER:'OWNER'},locked:false,
@@ -306,7 +311,16 @@ async function setupDMPack(page) {
       deleteTestDocument:id=>documents.delete(id),getDocument:async id=>{packReads++;return documents.get(id);},getDocuments:async()=>{packReads++;return [...documents.values()];},getIndex:async()=>new Map([...documents].filter(([,doc])=>doc.flags?.world?.companionManagerGroups).map(([id,doc])=>[id,{_id:id,flags:clone(doc.flags)}])),render:()=>{},
       documentClass:{create:async (data,options)=>{
         const doc={...clone(data),id:options?.keepId?data._id:`doc-${++next}`,pages:data.pages.map((page,index)=>({...clone(page),id:`page-${index}`})),sheet:{render:()=>{}},toObject:function(){const {id,name,flags,ownership,pages}=this;return clone({_id:id,name,flags,ownership,pages});},
-          update:async function(patch){dossierWrites++;if(failDossierSave)throw new Error('Simulated dossier save failure');for(const [path,value]of Object.entries(patch))set(this,path,value);return this;},
+          update:async function(patch){
+            dossierWrites++;if(failDossierSave)throw new Error('Simulated dossier save failure');
+            for(const [path,value]of Object.entries(patch)){
+              if(path==='flags.world.companionManagerDM'){
+                const next=Object.hasOwn(value,replacement)?value[replacement]:merge(this.flags.world.companionManagerDM,value);
+                set(this,path,reorderDossierKeys?reorder(next):next);
+              }else set(this,path,value);
+            }
+            return this;
+          },
           createEmbeddedDocuments:async function(type,pages){for(const page of pages)this.pages.push({...clone(page),id:`page-${++next}`});return this.pages;},
           updateEmbeddedDocuments:async function(type,updates){for(const patch of updates){const page=this.pages.find(page=>page.id===patch._id);for(const [path,value]of Object.entries(patch))if(path!=='_id')set(page,path,value);}return this.pages;}};
         documents.set(doc.id,doc);return doc;
@@ -1660,8 +1674,11 @@ test('interrupted reference restore resumes absolute targets and stale previews 
   await setupReferenceActor(page);
   const result=await page.evaluate(async()=>{
     actor.items[0].system.gainedChance=60;let plan=api.characterResyncPlan(actor),stale=false;actor.name='Changed name';try{await api.applyCharacterResync(actor,plan);}catch{stale=true;}actor.name='Koronil';
+    reorderDossierKeys=true;
+    await api.saveDMDossier(actor,{progression:{...api.transactionStore(actor),statTicks:{charisma:7}}});
     plan=api.characterResyncPlan(actor);globalThis.failReferenceItem=true;let interrupted=false;try{await api.applyCharacterResync(actor,plan);}catch{interrupted=true;}
     await api.resumeCharacterResync(actor);api.verifyDMExchange(actor);
+    if(api.transactionStore(actor).statTicks?.charisma!==undefined)throw new Error('Restoring an older dossier must remove obsolete counter keys.');
     let denied=false;game.user={id:'pc',isGM:false};try{api.characterResyncPlan(actor);}catch{denied=true;}
     return {stale,interrupted,denied,scan:actor.items[0].system.gainedChance,pending:!!api.dmDossiers.get(actor.uuid).data.resynchronizationPending,locked:actor.flags.world.companionManager.active};
   });assert.deepEqual(result,{stale:true,interrupted:true,denied:true,scan:48,pending:false,locked:false});
