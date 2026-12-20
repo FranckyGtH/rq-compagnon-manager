@@ -4,12 +4,13 @@ import {fileURLToPath} from 'node:url';
 import {englishSource} from './english-source.mjs';
 const base=dirname(fileURLToPath(import.meta.url));
 const source=name=>readFileSync(resolve(base,'koronil-progression/scripts',name),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'');
-const code=`// RQ compagnon Manager — PC — v0.18.11
+const code=`// RQ compagnon Manager — PC — v0.18.15
 // Paste into a Foundry Script macro. Only dedicated character notes are saved.
 return (async()=>{
 ${englishSource(source('core.mjs'))}
 const esc=escapeHTML;
 ${englishSource(source('distribution.mjs'))}
+${source('awards.mjs')}
 ${source('season-training.mjs')}
 ${source('manager-state.mjs')}
 ${source('downtime-rules.mjs')}
@@ -21,13 +22,13 @@ ${source('player-application.mjs')}
 try {
   checkEnvironment(game);
   const actors=listActors(game.actors,game.user,'player');
-  const styleId=MODULE_ID+'-pc-v01811-css';
+  const styleId=MODULE_ID+'-pc-v01815-css';
   if(!document.getElementById(styleId)) {
     const style=document.createElement('style');style.id=styleId;
     style.textContent=${JSON.stringify(['progression.css','distribution.css','player.css'].map(name=>readFileSync(resolve(base,'koronil-progression/styles',name),'utf8').replace(/\r\n/g,'\n')).join('\n'))};
     document.head.append(style);
   }
-  const holder=globalThis.koronilProgressionPCV01811??={};
+  const holder=globalThis.koronilProgressionPCV01815??={};
   if(!holder.app) {
     const controlled=globalThis.canvas?.tokens?.controlled??[];
     const preferred=controlled.length===1?controlled[0].actor:game.user.character;
@@ -35,10 +36,10 @@ try {
     holder.app=new PlayerProgressionApplication({actorId});
   }
   await holder.app.render({force:true});holder.app.bringToFront();
-}catch(error){ui.notifications.error(error.message);console.error('RQ compagnon Manager PC v0.18.11',error);}
+}catch(error){ui.notifications.error(error.message);console.error('RQ compagnon Manager PC v0.18.15',error);}
 })();
 `;
 new(Object.getPrototypeOf(async function(){}).constructor)(code);
 mkdirSync(resolve(base,'../outputs'),{recursive:true});
-writeFileSync(resolve(base,'../outputs/RQ_Compagnon_Manager_PC_v0.18.11.js'),code,'utf8');
-console.log('PC macro v0.18.11 generated; syntax checked.');
+writeFileSync(resolve(base,'../outputs/RQ_Compagnon_Manager_PC_v0.18.15.js'),code,'utf8');
+console.log('PC macro v0.18.15 generated; syntax checked.');

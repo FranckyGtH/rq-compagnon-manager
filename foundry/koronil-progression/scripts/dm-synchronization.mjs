@@ -4,7 +4,8 @@ import { dmDossiers } from './manager-state.mjs';
 import { saveDMDossier } from './dm-compendium.mjs';
 import { ranges, checkNativeNotesSideEffects } from './distribution.mjs';
 import { readPlayerActor } from './player-rules.mjs';
-import { readReadableDistribution } from './readable-notes.mjs';
+import { readReadableDistribution, withPublishedAwards } from './readable-notes.mjs';
+import { planAwards } from './awards.mjs';
 
 export function dmExchangeImage(actor) {
   const saved=readReadableDistribution(actor.system.background.biography,readPlayerActor(actor,game.user,'gm'));
@@ -23,18 +24,23 @@ export async function recordDMExchange(actor,{clearRound=false}={}) {
   requireGM();const image=dmExchangeImage(actor);if(!image)return;
   const previous=dmDossiers.get(actor.uuid)?.data.synchronization;
   const distributionRound=clearRound?null:previous?.distributionRound??null;
-  if(previous?.revision===image.revision&&previous.publicPoints===image.publicPoints&&(!clearRound||!previous.distributionRound))return;
-  await saveDMDossier(actor,{synchronization:{...image,distributionRound,at:new Date().toISOString(),dm:game.user.id}});
+  if(previous?.revision===image.revision&&previous.publicPoints===image.publicPoints&&(!clearRound||!previous.distributionRound&&!previous.awards))return;
+  const awards=!clearRound?previous?.awards:null;
+  await saveDMDossier(actor,{synchronization:{...image,distributionRound,...(awards?{awards}:{}),at:new Date().toISOString(),dm:game.user.id}});
 }
-export async function publishDMExchange(actor,notes,fingerprint,distributionRound=null,cancellation=null) {
+export async function publishDMExchange(actor,notes,fingerprint,distributionRound=null,cancellation=null,awards=null) {
   requireGM();verifyDMExchange(actor);
   const data=dmDossiers.get(actor.uuid)?.data;
   if(!data||actor.flags?.world?.companionManager?.active||data.progression.active||data.characteristicPending||data.downtimePending)throw new Error('Finish the interrupted manager operation before synchronizing.');
-  const saved=readReadableDistribution(actor.system.background.biography,readPlayerActor(actor,game.user,'gm'));
+  const snapshot=readPlayerActor(actor,game.user,'gm');
+  const saved=readReadableDistribution(actor.system.background.biography,snapshot);
   if(saved.fingerprint!==fingerprint)throw new Error('The request changed before DM synchronization. Reload it.');
-  const next=readReadableDistribution(notes,readPlayerActor(actor,game.user,'gm'));
+  awards=cancellation?null:awards??data.synchronization?.awards??null;
+  const {rewards}=planAwards(actor,snapshot,awards);
+  notes=withPublishedAwards(notes,rewards);
+  const next=readReadableDistribution(notes,snapshot);
   checkNativeNotesSideEffects(actor);if(!await actor.update({'flags.world.companionManager.active':true}))throw new Error('Could not lock DM synchronization.');
-  try{await saveDMDossier(actor,{synchronizationPending:{notes,fingerprint,revision:next.revision,distributionRound:cancellation?null:distributionRound??data.synchronization?.distributionRound??null,cancellation}});}catch(error){await actor.update({'flags.world.companionManager.active':false});throw error;}
+  try{await saveDMDossier(actor,{synchronizationPending:{notes,fingerprint,revision:next.revision,distributionRound:cancellation?null:distributionRound??data.synchronization?.distributionRound??null,cancellation,...(rewards.length?{awards}:{})}});}catch(error){await actor.update({'flags.world.companionManager.active':false});throw error;}
   return resumeDMExchange(actor);
 }
 export async function resumeDMExchange(actor) {
@@ -51,7 +57,7 @@ export async function resumeDMExchange(actor) {
   const verified=ranges(actor.system.background.biography);if(['POINTS','WISHES'].some(kind=>verified[kind]?.html!==target[kind].html))throw new Error('DM publication could not be verified. Recover synchronization in Maintenance.');
   const image=dmExchangeImage(actor);
   const cancelled=pending.cancellation?{distributionCancellations:[...(data.distributionCancellations??[]),pending.cancellation]}:{};
-  await saveDMDossier(actor,{...cancelled,synchronization:{...image,distributionRound:pending.distributionRound??null,at:new Date().toISOString(),dm:game.user.id},synchronizationPending:null});
+  await saveDMDossier(actor,{...cancelled,synchronization:{...image,distributionRound:pending.distributionRound??null,...(pending.awards?{awards:pending.awards}:{}),at:new Date().toISOString(),dm:game.user.id},synchronizationPending:null});
   checkNativeNotesSideEffects(actor);if(!await actor.update({'flags.world.companionManager.active':false}))throw new Error('DM synchronization saved; release the completed update lock in Maintenance.');
   await saveCharacterReference(actor,'DM publication');return actor;
 }

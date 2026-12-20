@@ -5,7 +5,8 @@ import { dmDossiers } from './manager-state.mjs';
 import { transactionStore } from './apply-progression.mjs';
 import { saveDMDossier, persistManagerState } from './dm-compendium.mjs';
 import { readPlayerActor, projectedValues, validatePlayerDraft } from './player-rules.mjs';
-import { readReadableDistribution, writeReadableDistribution } from './readable-notes.mjs';
+import { readReadableDistribution, writeReadableDistribution, withPublishedAwards } from './readable-notes.mjs';
+import { planAwards } from './awards.mjs';
 import { checkNativeNotesSideEffects } from './distribution.mjs';
 import { emptyDowntime, publicDowntimeActivity, validateDowntime, validatePrivateActivity, convertedTrainingDP } from './downtime-rules.mjs';
 
@@ -53,7 +54,7 @@ export async function convertTrainingDP(actor,id,dp,expected=null) {
     const snapshot=readPlayerActor(actor,game.user,'gm'),loaded=readReadableDistribution(actor.system.background.biography,snapshot),nextDraft=dtCopy(loaded.draft);
     nextDraft.amounts.tp=plan.afterTP;nextDraft.downtime.activities=sharedDowntimeActivities(after,source.archivedIds);
     const request=nextDraft.downtime.requests.find(item=>item.id===id);if(request)request.revision=activity.revision;
-    const revision=foundry.utils.randomID(32),notes=writeReadableDistribution(actor.system.background.biography,nextDraft,snapshot,game.user,loaded.fingerprint,revision);
+    const revision=foundry.utils.randomID(32),notes=withPublishedAwards(writeReadableDistribution(actor.system.background.biography,nextDraft,snapshot,game.user,loaded.fingerprint,revision),planAwards(actor,snapshot,dmDossiers.get(actor.uuid)?.data.synchronization?.awards).rewards);
     const pending={fingerprint:loaded.fingerprint,revision,notes,before:source.activities,after,conversion:{...event,activityId:id,title:activity.title},expectedTP:plan.afterTP};
     checkNativeNotesSideEffects(actor);requireGM();
     if(!await actor.update({'flags.world.companionManager.active':true}))throw new Error('Could not lock Training conversion.');
@@ -125,7 +126,7 @@ export async function publishDowntimeActivity(actor,id,fields,expectedFingerprin
     const nextDraft=dtCopy(loaded.draft);nextDraft.downtime??=emptyDowntime();nextDraft.downtime.activities=sharedDowntimeActivities(after,archivedIds);
     const wish=nextDraft.downtime.requests.find(request=>request.id===id);
     if(wish){if(activity.status!=='open')throw new Error('Apply or remove the pending request before marking it Failed or Cancelled.');wish.revision=activity.revision;wish.type=activity.type;}
-    const revision=foundry.utils.randomID(32),notes=writeReadableDistribution(actor.system.background.biography,nextDraft,snapshot,game.user,loaded.fingerprint,revision);
+    const revision=foundry.utils.randomID(32),notes=withPublishedAwards(writeReadableDistribution(actor.system.background.biography,nextDraft,snapshot,game.user,loaded.fingerprint,revision),planAwards(actor,snapshot,dmDossiers.get(actor.uuid)?.data.synchronization?.awards).rewards);
     const pending={fingerprint:loaded.fingerprint,revision,notes,before:source.activities,after,archivedIds};
     checkNativeNotesSideEffects(actor);
     if(!await actor.update({'flags.world.companionManager.active':true}))throw new Error('Could not lock the character during downtime publication.');
@@ -149,7 +150,7 @@ export async function archiveClosedDowntime(actor,ids,expectedFingerprint) {
     const archivedIds=[...new Set([...(source.archivedIds??[]),...ids])];
     const nextDraft=dtCopy(loaded.draft);
     nextDraft.downtime.activities=sharedDowntimeActivities(source.activities,archivedIds);
-    const revision=foundry.utils.randomID(32),notes=writeReadableDistribution(html,nextDraft,snapshot,game.user,loaded.fingerprint,revision);
+    const revision=foundry.utils.randomID(32),notes=withPublishedAwards(writeReadableDistribution(html,nextDraft,snapshot,game.user,loaded.fingerprint,revision),planAwards(actor,snapshot,dmDossiers.get(actor.uuid)?.data.synchronization?.awards).rewards);
     checkNativeNotesSideEffects(actor);
     if(!await actor.update({'flags.world.companionManager.active':true}))throw new Error('Could not lock downtime archiving.');
     try {await saveDMDossier(actor,{downtimePending:{fingerprint:loaded.fingerprint,revision,notes,before:source.activities,after:source.activities,archivedIds}});}

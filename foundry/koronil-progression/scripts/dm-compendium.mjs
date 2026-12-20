@@ -163,6 +163,7 @@ export async function recoverDMDossier(actor,{backup=null}={}) {
       source=verifyDossierRecoveryData(bundle.dossier,actor);
       freePages=reference.pages;
     }
+    if(saved.awards?.length&&(!source?.synchronization?.awards||source.synchronization.revision!==sync.revision))throw new Error('This distribution has DM awards. Choose a full DM backup containing the same publication, or restore a world backup.');
     const prior=source?.downtime?.activities??[],activities=(saved.draft.downtime?.activities??[]).map(activity=>restorePublicActivity(activity,prior,at));
     const archived=prior.filter(activity=>activity.status!=='open'&&source?.downtime?.archivedIds?.includes(activity.id)&&!activities.some(current=>current.id===activity.id));
     activities.push(...archived);
@@ -173,6 +174,7 @@ export async function recoverDMDossier(actor,{backup=null}={}) {
     let document=retried;
     if(!document) {
       const data={schema:1,actorUuid:actor.uuid,createdAt:source?.createdAt??at,updatedAt:at,revision:foundry.utils.randomID(32),progression:source?.progression??{schema:1,active:null,history:[]},exports:source?.exports??[],distributionCancellations:source?.distributionCancellations??[],downtime:{schema:1,activities},synchronization:sync?{...sync,distributionRound:source?.synchronization?.revision===sync.revision?source.synchronization.distributionRound??null:null,at,dm:game.user.id}:null,characterBackups:(source?.characterBackups??[]).filter(entry=>entry.actorUuid===actor.uuid&&Array.isArray(entry.actor?.items)).slice(-5),migration:source?.migration??null,recovery:{at,previousId:ref.id,sheetRevision:sync?.revision??null,source:backup?'DM backup':'Public sheet'}};
+      if(saved.awards?.length)data.synchronization.awards=source.synchronization.awards;
       if(archived.length)data.downtime.archivedIds=archived.map(activity=>activity.id);
       const contents=automaticPages(actor,data);
       document=await pack.documentClass.create({name:actor.name+' — DM (recovered)',ownership:{default:0},flags:{world:{companionManagerDM:data}},pages:dmPages.map((name,index)=>({name,type:'text',sort:index*100000,text:{format:1,content:contents[name]??freePages.find(page=>page.name===name)?.content??oldPages.find(page=>page.name===name)?.text.content??'<p>DM only. Add private information here.</p>'}}))},{pack:pack.collection});

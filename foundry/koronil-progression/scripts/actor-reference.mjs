@@ -3,7 +3,8 @@ import { dmDossiers } from './manager-state.mjs';
 import { saveDMDossier } from './dm-compendium.mjs';
 import { verifyDMExchange, recordDMExchange } from './dm-synchronization.mjs';
 import { readPlayerActor } from './player-rules.mjs';
-import { readReadableDistribution, writeReadableDistribution } from './readable-notes.mjs';
+import { readReadableDistribution, writeReadableDistribution, withPublishedAwards } from './readable-notes.mjs';
+import { planAwards } from './awards.mjs';
 import { ranges } from './distribution.mjs';
 import { validatePrivateActivity } from './downtime-rules.mjs';
 import { sharedDowntimeActivities } from './downtime-dm.mjs';
@@ -126,7 +127,7 @@ export async function resumeCharacterResync(actor) {
     draft.downtime??={activities:[],requests:[]};draft.downtime.activities=sharedDowntimeActivities(privateData.downtime?.activities??[],privateData.downtime?.archivedIds);
     if(plan.clearRequests){draft.entries=[];draft.downtime.requests=[];for(const reward of draft.seasons??[]){reward.choice='pending';reward.stat=null;reward.start=null;}}
     else for(const request of draft.downtime.requests){const activity=draft.downtime.activities.find(a=>a.id===request.id);if(activity)request.revision=activity.revision;}
-    const notes=writeReadableDistribution(pending.repairOutside??actor.system.background.biography,draft,snapshot,game.user,loaded.fingerprint,foundry.utils.randomID(32));
+    const notes=withPublishedAwards(writeReadableDistribution(pending.repairOutside??actor.system.background.biography,draft,snapshot,game.user,loaded.fingerprint,foundry.utils.randomID(32)),planAwards(actor,snapshot,privateData.synchronization?.awards).rewards);
     pending={...pending,stage:'publication',notes};await saveDMDossier(actor,{resynchronizationPending:pending});
   }
   if(pending.stage==='publication') {

@@ -1,3 +1,4 @@
+import { planAwards } from './awards.mjs';
 import { escapeHTML, listActors } from './core.mjs';
 import { canSaveNotes, checkNativeNotesSideEffects, parseQuantity } from './distribution.mjs';
 import { requireGM } from './gm-application.mjs';
@@ -40,11 +41,12 @@ export async function listManagerGroups() {
 function groupJournalPage(data) {
   const esc=escapeHTML;
   if(data.kind==='team')return '<h2>'+esc(data.name)+'</h2><ul>'+data.members.map(member=>'<li>'+esc(member.name)+' · '+esc(member.uuid)+'</li>').join('')+'</ul><p>See Distribution Rounds for this team’s history.</p>';
+  if(data.kind==='draft')return '<h2>'+esc(data.name)+'</h2><p>Unpublished distribution draft. Open Distribution Rounds to continue.</p>';
   return '<h2>'+esc(data.name)+'</h2><p>'+esc(data.teamName)+' · '+esc(data.createdAt)+'</p>'+(data.cancellation?'<p>Cancellation requested: '+esc(data.cancellation.at)+'</p>':'')+'<table><thead><tr><th>Character</th><th>XP</th><th>TP</th><th>DP</th><th>Seasonal rewards</th><th>Publication</th></tr></thead><tbody>'+data.rows.map(row=>'<tr><td>'+esc(row.name)+' · '+esc(row.uuid)+'</td>'+groupResources.map(key=>'<td>'+esc(row.amounts[key])+'</td>').join('')+'<td>'+esc(row.seasons.join(', '))+'</td><td>'+esc(row.closedAs??row.error??row.publishedAt??'Pending')+'</td></tr>').join('')+'</tbody></table><p>Review live request and application status in the DM Manager. Applied details are in each character dossier.</p>';
 }
 async function saveGroupDocument(pack,id,data,expectedRevision) {
   requireGM();checkDMPack(pack,{write:true});
-  const record={...data,revision:groupID()},name=(data.kind==='team'?'Team — ':'Round — ')+data.name;
+  const record={...data,revision:groupID()},name=(data.kind==='team'?'Team — ':data.kind==='draft'?'Draft — ':'Round — ')+data.name;
   if(!id) {
     const document=await pack.documentClass.create({name,ownership:{default:0},flags:{world:{[groupFlag]:record}},pages:[{name:data.kind==='team'?'Team':'Distribution',type:'text',text:{format:1,content:groupJournalPage(record)}}]},{pack:pack.collection});
     id=document?.id;
@@ -65,6 +67,24 @@ export async function saveManagerTeam({id=null,revision=null,name,actorUuids}) {
   const selected=[...new Set(actorUuids)];
   if(!selected.length||selected.some(uuid=>!actors.has(uuid)))throw new Error('Select at least one available world character.');
   return saveGroupDocument(pack,id,{schema:1,kind:'team',name:groupName(name),members:selected.map(uuid=>({uuid,name:actors.get(uuid).name}))},revision);
+}
+export async function saveRoundDraft({id=null,revision=null,teamId,name,amounts,seasonList,exceptions={},awards={}}){
+  const pack=groupPack(true),{data:team}=await groupDocument(pack,teamId,'team');
+  if(id){
+    const {data:previous}=await groupDocument(pack,id,'draft');
+    if(previous.publishedAs)throw new Error('This draft has already been published.');
+  }
+  const members=new Set(team.members.map(member=>member.uuid));
+  const keepMembers=values=>Object.fromEntries(Object.entries(values).filter(([uuid])=>members.has(uuid)));
+  const budgets=Object.fromEntries(groupResources.map(key=>[key,parseQuantity(amounts[key])]));
+  if(!Array.isArray(seasonList)||seasonList.length>100||seasonList.some(season=>!seasons.includes(season)))throw new Error('Invalid seasonal rewards.');
+  return saveGroupDocument(pack,id,{schema:1,kind:'draft',teamId,teamName:team.name,name:groupName(name),amounts:budgets,seasonList,exceptions:keepMembers(exceptions),awards:keepMembers(awards),updatedAt:new Date().toISOString()},revision);
+}
+export async function markRoundDraftPublished(draft,round){
+  if(!draft?.id)return;
+  const pack=groupPack(true);
+  const {id,...record}=draft;
+  await saveGroupDocument(pack,id,{...record,publishedAs:round.id},draft.revision);
 }
 async function roundActorData(uuid) {
   const actor=groupActors().find(candidate=>candidate.uuid===uuid);
@@ -90,8 +110,8 @@ export async function cancelUnappliedDistribution(actor,expectedFingerprint) {
   const {data}=await roundActorData(actor.uuid),{snapshot,saved}=savedRoundNotes(actor);
   if(actorRoundLocked(actor,data))throw new Error('Recover the interrupted Manager operation before cancelling.');
   if(saved.fingerprint!==expectedFingerprint)throw new Error('The saved request changed. Reload and review it before cancelling.');
-  if(saved.format!==6||!hasOpenRoundDraft(saved.draft))throw new Error('No open distribution to cancel.');
-  const event={id:groupID(),at:new Date().toISOString(),dm:game.user.id,round:data.synchronization?.distributionRound??null,revision:saved.sharedRevision,amounts:saved.draft.amounts,seasons:saved.draft.seasons,entries:saved.draft.entries,requests:saved.draft.downtime?.requests??[]};
+  if(saved.format!==6||!hasOpenRoundDraft(saved.draft)&&!saved.awards?.length)throw new Error('No open distribution to cancel.');
+  const event={id:groupID(),at:new Date().toISOString(),dm:game.user.id,round:data.synchronization?.distributionRound??null,revision:saved.sharedRevision,amounts:saved.draft.amounts,seasons:saved.draft.seasons,entries:saved.draft.entries,requests:saved.draft.downtime?.requests??[],...(data.synchronization?.awards?{awards:data.synchronization.awards}:{})};
   const draft={...saved.draft,amounts:{xp:0,tp:0,dp:0},entries:[],seasons:[],downtime:{...saved.draft.downtime,requests:[]}};
   const notes=writeReadableDistribution(actor.system.background.biography,draft,snapshot,game.user,saved.fingerprint,event.id);
   await publishDMExchange(actor,notes,saved.fingerprint,null,event);
@@ -101,11 +121,12 @@ function checkRoundAvailable(actor,data,saved) {
   if(actorRoundLocked(actor,data))throw new Error('An interrupted operation needs recovery in Maintenance.');
   if(!canSaveNotes(actor,game.user,'gm'))throw new Error('Character notes cannot be updated.');
   if(saved.present&&saved.format!==6)throw new Error('Migrate the character in Maintenance before publishing.');
-  if(hasOpenRoundDraft(saved.draft))throw new Error('Existing distribution or requests. Exclude this character or finish the distribution first.');
+  const reusableAwards=saved.awards?.length&&!data.synchronization?.distributionRound&&data.synchronization?.awards;
+  if(hasOpenRoundDraft(saved.draft)||saved.awards?.length&&!reusableAwards)throw new Error('Existing distribution or requests. Exclude this character or finish the distribution first.');
   verifyDMExchange(actor);
   checkNativeNotesSideEffects(actor);
 }
-export async function previewManagerRound({teamId,name,amounts,seasonList,exceptions={},isDirty=()=>false}) {
+export async function previewManagerRound({teamId,name,amounts,seasonList,exceptions={},isDirty=()=>false,awards={}}) {
   const pack=groupPack(true), {data:team}=await groupDocument(pack,teamId,'team');
   const defaults=Object.fromEntries(groupResources.map(key=>[key,parseQuantity(amounts[key])]));
   if(!Array.isArray(seasonList)||seasonList.length>100||seasonList.some(season=>!seasons.includes(season)))throw new Error('Invalid seasonal rewards.');
@@ -117,22 +138,33 @@ export async function previewManagerRound({teamId,name,amounts,seasonList,except
     if(!row.included)continue;
     try {
       if(isDirty(row.uuid))throw new Error('Unsaved DM draft. Save or reload it before sending.');
-      if(!groupResources.some(key=>row.amounts[key]>0)&&!row.seasons.length)throw new Error('No rewards to send.');
       const {actor,data}=await roundActorData(row.uuid);
-      const {saved}=savedRoundNotes(actor);
+      const {saved,snapshot}=savedRoundNotes(actor);
       row.name=actor.name;
       checkRoundAvailable(actor,data,saved);
+      const reused=saved.awards?.length?data.synchronization.awards:null;
+      const pending=Object.hasOwn(awards,row.uuid)?awards[row.uuid]:reused;
+      const {rewards}=planAwards(actor,snapshot,pending);
+      if(!groupResources.some(key=>row.amounts[key]>0)&&!row.seasons.length&&!rewards.length)throw new Error('No rewards to send.');
+      if(pending)row.awards=structuredClone(pending);
+      if(rewards.length)row.rewards=rewards;
+      if(reused)row.reusesAwards=true;
       row.beforeRevision=saved.sharedRevision??null;
     }catch(error){row.error=error.message;}
   }
   return {name:title,teamId,teamName:team.name,teamRevision:team.revision,defaults,seasonList,rows};
 }
-export async function createManagerRound(preview,{backup=false}={}) {
+export async function createManagerRound(preview,{backup=false,draft=null}={}) {
   const pack=groupPack(true),{data:team}=await groupDocument(pack,preview.teamId,'team');
   if(team.revision!==preview.teamRevision)throw new Error('Team membership changed. Preview the distribution again.');
+  if(draft){
+    const {data:saved}=await groupDocument(pack,draft.id,'draft');
+    if(saved.revision!==draft.revision||saved.publishedAs||(await listManagerGroups()).some(group=>group.kind==='round'&&group.sourceDraft===draft.id))throw new Error('This draft changed or has already been published. Reload the distribution.');
+  }
   const included=preview.rows.filter(row=>row.included);
   if(!included.length||included.some(row=>row.error))throw new Error('Resolve or exclude blocked recipients, then preview again.');
-  const data={schema:1,kind:'round',name:groupName(preview.name),teamId:preview.teamId,teamName:preview.teamName,defaults:preview.defaults,seasonList:preview.seasonList,excluded:preview.rows.filter(row=>!row.included).map(({uuid,name})=>({uuid,name})),createdAt:new Date().toISOString(),dm:game.user.id,rows:included.map(({uuid,name,amounts,seasons,beforeRevision})=>({uuid,name,amounts,seasons,beforeRevision,publication:groupID(),publishedAt:null,error:null,...(backup?{backupId:foundry.utils.randomID(16)}:{})})),...(backup?{backup:{state:'pending'}}:{})};
+  const data={schema:1,kind:'round',name:groupName(preview.name),teamId:preview.teamId,teamName:preview.teamName,defaults:preview.defaults,seasonList:preview.seasonList,excluded:preview.rows.filter(row=>!row.included).map(({uuid,name})=>({uuid,name})),createdAt:new Date().toISOString(),dm:game.user.id,rows:included.map(({uuid,name,amounts,seasons,beforeRevision,awards,rewards})=>({uuid,name,amounts,seasons,beforeRevision,...(awards?{awards,rewards}:{}),publication:groupID(),publishedAt:null,error:null,...(backup?{backupId:foundry.utils.randomID(16)}:{})})),...(backup?{backup:{state:'pending'}}:{})};
+  if(draft)data.sourceDraft=draft.id;
   return saveGroupDocument(pack,null,data,null);
 }
 const roundBackupFlag='companionManagerRoundBackup';
@@ -214,7 +246,7 @@ async function sendRoundRecipient(round,row,isDirty) {
   if(isDirty(row.uuid))throw new Error('Unsaved DM draft. Save or reload before resuming.');
   const {actor,data}=await roundActorData(row.uuid);
   const {snapshot,saved}=savedRoundNotes(actor);
-  const link={id:round.id,publication:row.publication};
+  const link={id:round.id,publication:row.publication,name:round.name};
   if(data.progression.history.some(tx=>tx.plan?.distributionRound?.publication===row.publication))return;
   if(data.synchronizationPending?.distributionRound?.publication===row.publication) {
     await resumeDMExchange(actor);
@@ -234,7 +266,7 @@ async function sendRoundRecipient(round,row,isDirty) {
   }
   const draft={...saved.draft,amounts:row.amounts,seasons:row.seasons.map((season,index)=>({id:row.publication+'-'+index,season,choice:'pending',stat:null,start:null}))};
   const notes=writeReadableDistribution(actor.system.background.biography,draft,snapshot,game.user,saved.fingerprint,row.publication);
-  await publishDMExchange(actor,notes,saved.fingerprint,link);
+  await publishDMExchange(actor,notes,saved.fingerprint,link,null,row.awards);
 }
 export async function resumeManagerRound(id,{isDirty=()=>false}={}) {
   const pack=groupPack(true);
@@ -320,10 +352,10 @@ export async function trackManagerRound(id) {
         if(actorRoundLocked(actor,data)) {status='Needs review';detail='Recover the character’s pending operation in Maintenance.';}
         else {
           verifyDMExchange(actor);
-          if(!hasOpenRoundDraft(saved.draft)) {
+          if(!hasOpenRoundDraft(saved.draft)&&!saved.awards?.length) {
             status='Needs review';detail='This publication no longer has rewards or requests.';
           } else {
-            status=hasRoundChoice(saved.draft)?'Request saved':'Awaiting player';
+            status=hasRoundChoice(saved.draft)||saved.awards?.length&&!hasOpenRoundDraft(saved.draft)?'Request saved':'Awaiting player';
             detail=hasRoundChoice(saved.draft)?saved.updatedAt:row.publishedAt??'';
           }
         }

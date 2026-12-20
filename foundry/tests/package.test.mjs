@@ -16,16 +16,16 @@ async function environment({gm=true,version='14.367',otherGM=false}={}) {
 }
 test('package manifest references complete local assets and wraps the exact stable macro engine',()=>{
   const base=resolve('outputs/companion-manager'),manifest=JSON.parse(readFileSync(resolve(base,'module.json')));
-  assert.equal(manifest.id,'companion-manager');assert.equal(manifest.version,'0.18.11');assert.equal(manifest.compatibility.maximum,'14.367');assert.equal(manifest.relationships.systems[0].id,'rqg');
+  assert.equal(manifest.id,'companion-manager');assert.equal(manifest.version,'0.18.15');assert.equal(manifest.compatibility.maximum,'14.367');assert.equal(manifest.relationships.systems[0].id,'rqg');
   for(const file of [...manifest.esmodules,'docs/guide.html','docs/guide.md'])assert.ok(readFileSync(resolve(base,file)).length);
-  for(const role of ['DM','PC']) {const version=role==='DM'?'0.18.11':'0.18.11';assert.equal(readFileSync(resolve(base,`scripts/${role.toLowerCase()}.mjs`),'utf8'),`// Bundled standalone engine ${version}.\nexport async function launch() {\n`+readFileSync(resolve('outputs',`RQ_Compagnon_Manager_${role}_v${version}.js`),'utf8')+'\n}\n');}
+  for(const role of ['DM','PC']) {const version=role==='DM'?'0.18.15':'0.18.15';assert.equal(readFileSync(resolve(base,`scripts/${role.toLowerCase()}.mjs`),'utf8'),`// Bundled standalone engine ${version}.\nexport async function launch() {\n`+readFileSync(resolve('outputs',`RQ_Compagnon_Manager_${role}_v${version}.js`),'utf8')+'\n}\n');}
   if(process.env.RQ_LOCAL_PACKAGE==='1'){assert.equal(manifest.download,undefined);assert.equal(manifest.manifest,undefined);}
-  else assert.equal(manifest.download,'https://github.com/FranckyGtH/rq-compagnon-manager/releases/download/v0.18.11/RQ_Compagnon_Manager_Module_v0.18.11.zip');
+  else assert.equal(manifest.download,'https://github.com/FranckyGtH/rq-compagnon-manager/releases/download/v0.18.15/RQ_Compagnon_Manager_Module_v0.18.15.zip');
   for(const role of ['dm','pc'])for(const ext of ['svg','png'])assert.ok(readFileSync(resolve(base,`icons/compagnon-${role}.${ext}`)).length);
 });
 test('module registers guarded launchers and creates only two role-specific macros without touching existing macros',async()=>{
   const env=await environment();const old={name:'My standalone macro',flags:{},command:'unchanged'};env.macros.push(old);await env.ready();await env.api.installLaunchers();
-  assert.equal(env.macros.length,3);assert.equal(old.command,'unchanged');assert.equal(env.module.api.version,'0.18.11');assert.equal(env.module.api.engineVersion,'0.18.11');
+  assert.equal(env.macros.length,3);assert.equal(old.command,'unchanged');assert.equal(env.module.api.version,'0.18.15');assert.equal(env.module.api.engineVersion,'0.18.15');
   const dm=env.macros.find(m=>m.flags?.['companion-manager']?.launcher==='dm'),pc=env.macros.find(m=>m.flags?.['companion-manager']?.launcher==='pc');
   assert.equal(dm.ownership.default,0);assert.equal(pc.ownership.default,2);assert.equal(pc.ownership.gm2,3);assert.match(pc.command,/openPC/);assert.match(dm.command,/openDM/);
   assert.equal(dm.img,'modules/companion-manager/icons/compagnon-dm.svg');assert.equal(pc.img,'modules/companion-manager/icons/compagnon-pc.svg');assert.equal(dm.updates,0);assert.equal(pc.updates,0);
@@ -43,7 +43,7 @@ test('old package launchers acquire approved icons once and preserve macro ident
   const env=await environment();await env.ready();
   for(const macro of env.macros){delete macro.flags['companion-manager'].packageVersion;macro.img='icons/svg/book.svg';macro.id=macro.flags['companion-manager'].launcher;macro.ownership.default=1;}
   await env.api.installLaunchers();
-  for(const macro of env.macros){assert.equal(macro.img,`modules/companion-manager/icons/compagnon-${macro.id}.svg`);assert.equal(macro.flags['companion-manager'].packageVersion,'0.18.11');assert.equal(macro.ownership.default,1);assert.equal(macro.updates,1);}
+  for(const macro of env.macros){assert.equal(macro.img,`modules/companion-manager/icons/compagnon-${macro.id}.svg`);assert.equal(macro.flags['companion-manager'].packageVersion,'0.18.15');assert.equal(macro.ownership.default,1);assert.equal(macro.updates,1);}
   await env.api.installLaunchers();assert.equal(env.macros.length,2);assert.ok(env.macros.every(macro=>macro.updates===1));
 });
 

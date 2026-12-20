@@ -5,6 +5,7 @@ import { readReadableDistribution, submittedPlayerDraft, writeReadableDistributi
 import { checkNativeNotesSideEffects, ranges } from './distribution.mjs';
 import { validateSeasonTraining, progressionMarkdown, seasonalCharacteristicChanges, defaultTraining } from './season-training.mjs';
 import { characteristicRows } from './characteristics.mjs';
+import { awardText, planAwards, reputationPath } from './awards.mjs';
 import { managerState, dmDossiers } from './manager-state.mjs';
 import { persistManagerState } from './dm-compendium.mjs';
 
@@ -45,6 +46,7 @@ async function finishPrivateCleanup(actor,tx,user) {
   if(!isOriginal&&readReadableDistribution(html,readPlayerActor(actor,user,'gm')).revision!==tx.clearedRevision)throw new Error('Saved notes changed during cleanup. Reload the DM dossier.');
   for(const change of tx.plan.changes)for(const [key,value]of Object.entries(change.after))if(savedField(itemById(actor,change.id),key)!==value)throw new Error('Applied progression changed before cleanup recovery.');
   verifyProgressionStats(actor,tx,user);
+  if(tx.plan.reputationChange&&(actor.system.background.reputation??null)!==tx.plan.reputationChange.after)throw new Error('Applied reputation could not be verified.');
   if(tx.plan.downtimeChanges)verifyDowntimePlan(actor,tx.plan.downtimeChanges);
   if(isOriginal){
     let next=html;
@@ -69,11 +71,20 @@ export function progressionPlan(actor,user=game.user,increase=[]) {
   if(saved.origin!=='GM declaration')throw new Error('The DM must assign the budgets and save the distribution before applying it.');
   const draft=submittedPlayerDraft(saved.draft,snapshot);
   const balances=validatePlayerDraft(draft,snapshot),projected=projectedValues(draft,snapshot);
+  const effective=trainingProgressionDraft(draft,snapshot);
+  const styleMembers=new Set((snapshot.styles??[]).filter(style=>effective.entries.some(entry=>entry.itemId===style.id&&(entry.xp||entry.tp))).flatMap(style=>style.members));
+  const award=planAwards(actor,snapshot,dmDossiers.get(actor.uuid)?.data.synchronization?.awards,projected);
+  if((saved.awards?.length??0)!==award.rewards.length)throw new Error('Public awards differ from the private DM dossier. Reload or restore the dossier before applying.');
   validateSeasonTraining(draft,snapshot,{requireChoices:true});
-  if(!draft.entries.some(entry=>entry.xp||entry.tp)&&!(draft.seasons??[]).some(reward=>reward.choice==='stat')&&!(draft.downtime?.requests.length))throw new Error('No XP, TP or characteristic tick allocation is saved.');
+  if(!award.rewards.length&&!draft.entries.some(entry=>entry.xp||entry.tp)&&!(draft.seasons??[]).some(reward=>reward.choice==='stat')&&!(draft.downtime?.requests.length))throw new Error('No XP, TP or characteristic tick allocation is saved.');
   // Verify and retain the complete activity collection, even in an XP/TP-only cycle.
   const downtimeChanges=draft.downtime?downtimePlan(actor,draft):null;
   const earned=seasonalCharacteristicChanges(draft,snapshot);
+  for(const [key,count] of Object.entries(award.ticks)){
+    const change=earned.find(entry=>entry.key===key);
+    if(change)change.after.ticks+=count;
+    else {const before=snapshot.characteristics[key];earned.push({key,before,after:{...before,ticks:before.ticks+count}});}
+  }
   const afterSeason={...snapshot,characteristics:{...snapshot.characteristics,...Object.fromEntries(earned.map(change=>[change.key,change.after]))}};
   const statOptions=characteristicRows(afterSeason,draft.training??defaultTraining(snapshot),'table21').filter(row=>row.eligible);
   if(increase.some(key=>!statOptions.some(row=>row.key===key)))throw new Error('A selected characteristic can no longer be increased. Select the increases again.');
@@ -84,9 +95,7 @@ export function progressionPlan(actor,user=game.user,increase=[]) {
   });
   if(statChanges.some(change=>change.after.ticks>1000000))throw new Error('A characteristic tick counter would exceed its limit.');
   const changes=[];
-  const effective=trainingProgressionDraft(draft,snapshot);
-  const styleMembers=new Set((snapshot.styles??[]).filter(style=>effective.entries.some(entry=>entry.itemId===style.id&&(entry.xp||entry.tp))).flatMap(style=>style.members));
-  for(const [id,next]of projected) {
+  for(const [id,next]of award.targets) {
     const item=itemById(actor,id),entry=effective.entries.find(entry=>entry.itemId===id);
     const before={hasExperience:savedField(item,'hasExperience')===true};
     const after={hasExperience:styleMembers.has(id)||entry&&(entry.xp||entry.tp)?false:before.hasExperience};
@@ -95,12 +104,12 @@ export function progressionPlan(actor,user=game.user,increase=[]) {
       after.gainedChance=next.raw-savedField(item,'baseChance');
       if(!Number.isSafeInteger(after.gainedChance)||after.gainedChance<0)throw new Error(`${item.name}: invalid acquired skill value.`);
     } else {before.chance=savedField(item,'chance');after.chance=next.raw;}
-    if(Object.keys(before).some(key=>before[key]!==after[key]))changes.push({id,type:item.type,name:item.name,before,after,rawAfter:next.raw,...(styleMembers.has(id)||snapshot.styles?.some(style=>style.id===id)?{baseBefore:savedField(item,'baseChance'),fullAfter:next.full}: {})});
+    if(Object.keys(before).some(key=>before[key]!==after[key]))changes.push({id,type:item.type,name:item.name,before,after,rawAfter:next.raw,...(styleMembers.has(id)||award.styleTargets.has(id)||snapshot.styles?.some(style=>style.id===id)?{baseBefore:savedField(item,'baseChance'),fullAfter:next.full}: {})});
   }
-  const styleChecks=[...styleMembers].map(id=>({id,baseBefore:savedField(itemById(actor,id),'baseChance'),fullAfter:projected.get(id).full,rawAfter:projected.get(id).raw}));
+  const styleChecks=[...styleMembers].map(id=>({id,baseBefore:savedField(itemById(actor,id),'baseChance'),fullAfter:award.targets.get(id).full,rawAfter:award.targets.get(id).raw}));
   const summaryDraft=downtimeChanges?{...draft,downtime:{...draft.downtime,activities:downtimeChanges.after.map(publicDowntimeActivity)}}:draft;
   const distributionRound=dmDossiers.get(actor.uuid)?.data.synchronization?.distributionRound??null;
-  return {actorUuid:actor.uuid,revision:saved.revision,fingerprint:saved.fingerprint,draft,balances,changes,styleChecks,statChanges,statOptions,downtimeChanges,distributionRound,markdownSummary:progressionMarkdown(summaryDraft,snapshot,statChanges,downtimeChanges?.conversions??[])};
+  return {actorUuid:actor.uuid,revision:saved.revision,fingerprint:saved.fingerprint,draft,balances,changes,styleChecks,statChanges,statOptions,downtimeChanges,distributionRound,rewards:award.rewards,reputationChange:award.reputationChange,markdownSummary:progressionMarkdown(summaryDraft,snapshot,statChanges,downtimeChanges?.conversions??[],award.rewards.map(awardText),distributionRound?.name)};
 }
 async function storeTransaction(actor,store) {
   requireGM();checkNativeNotesSideEffects(actor);
@@ -108,7 +117,7 @@ async function storeTransaction(actor,store) {
   const result=await actor.update({[transactionPath]:store});
   if(!result)throw new Error('Progression history could not be saved.');
 }
-export async function applyProgression(actor,user=game.user,expectedFingerprint=null,{increase=[],expectedStats=null}={}) {
+export async function applyProgression(actor,user=game.user,expectedFingerprint=null,{increase=[],expectedStats=null,expectedAwards=null}={}) {
   requireGM(user);
   if(inFlight.has(actor.uuid))throw new Error('This character is already being updated in this browser.');
   inFlight.add(actor.uuid);
@@ -121,6 +130,7 @@ export async function applyProgression(actor,user=game.user,expectedFingerprint=
       const plan=progressionPlan(actor,user,increase);
       if(expectedFingerprint!==null&&plan.fingerprint!==expectedFingerprint)throw new Error('The distribution changed after confirmation. Reload and review it before applying.');
       if(expectedStats&&JSON.stringify(plan.statChanges)!==JSON.stringify(expectedStats))throw new Error('Characteristics changed after confirmation. Review the distribution again.');
+      if(expectedAwards&&JSON.stringify([plan.rewards,plan.reputationChange])!==JSON.stringify(expectedAwards))throw new Error('Awards changed after confirmation. Review the distribution again.');
       tx={id:globalThis.crypto?.randomUUID?.()??foundry.utils.randomID(32),status:'started',startedAt:new Date().toISOString(),userId:user.id,plan};
       store.active=tx;await storeTransaction(actor,store);
     }
@@ -186,6 +196,15 @@ export async function applyProgression(actor,user=game.user,expectedFingerprint=
       verifyProgressionStats(actor,tx,user);
     }
     fence();
+    if(tx.plan.reputationChange){
+      const {before,after}=tx.plan.reputationChange,current=actor.system.background.reputation??null;
+      if(current!==before&&current!==after)throw new Error('Reputation changed outside the recorded update.');
+      if(current!==after){
+        checkNativeNotesSideEffects(actor);
+        if(!await actor.update({[reputationPath]:after})||actor.system.background.reputation!==after)throw new Error('Reputation could not be verified. Resume the update.');
+      }
+      fence();
+    }
     if(tx.plan.downtimeChanges){await applyDowntimePlan(actor,tx.plan.downtimeChanges);verifyDowntimePlan(actor,tx.plan.downtimeChanges);fence();}
     store=transactionStore(actor);tx.status='verified';tx.verifiedAt=new Date().toISOString();delete tx.error;store.active=tx;await storeTransaction(actor,store);
     fence();

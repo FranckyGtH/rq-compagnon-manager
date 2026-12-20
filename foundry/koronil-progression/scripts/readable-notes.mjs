@@ -1,4 +1,5 @@
 import { publishDMExchange } from './dm-synchronization.mjs';
+import { awardText } from './awards.mjs';
 import { escapeHTML } from './core.mjs';
 import { marker, ranges, readDistribution, parseQuantity, canSaveNotes, checkNativeNotesSideEffects, validateDraft } from './distribution.mjs';
 import { readPlayerActor, projectedValues, validatePlayerDraft } from './player-rules.mjs';
@@ -169,7 +170,7 @@ export function writeReadableDistribution(html,draft,snapshot,user,fingerprint,r
   for(const kind of [...humanKinds].sort((a,b)=>blocks[b].start-blocks[a].start))result=result.slice(0,blocks[kind].start)+replacement(kind)+result.slice(blocks[kind].end);
   return snapshot.privateManager?writeExchangeNotes(result,html,snapshot,user,loaded,revision):result;
 }
-export async function saveReadableDistribution(actor,user,role,draft,fingerprint) {
+export async function saveReadableDistribution(actor,user,role,draft,fingerprint,awards=null) {
   if(!canSaveNotes(actor,user,role))throw new Error('This account cannot save character notes. The draft remains unsaved.');
   checkNativeNotesSideEffects(actor);
   if(actor.flags?.world?.companionManager?.active)throw new Error('An update is in progress or needs recovery. The DM must finish it before editing request notes.');
@@ -177,7 +178,7 @@ export async function saveReadableDistribution(actor,user,role,draft,fingerprint
   const revision=globalThis.crypto?.randomUUID?.()??globalThis.foundry.utils.randomID(32);
   const author={id:user.id,isGM:role==='gm'&&user.isGM===true};
   const next=writeReadableDistribution(actor.system.background.biography,submitted,snapshot,author,fingerprint,revision);
-  const updated=author.isGM&&snapshot.privateManager?await publishDMExchange(actor,next,fingerprint):await actor.update({'system.background.biography':next});
+  const updated=author.isGM&&snapshot.privateManager?await publishDMExchange(actor,next,fingerprint,null,null,awards):await actor.update({'system.background.biography':next});
   if(!updated)throw new Error('Save refused. The draft remains unsaved.');
   const saved=readReadableDistribution(actor.system.background.biography,readPlayerActor(actor,user,role));
   const signature=value=>JSON.stringify([value.amounts.xp,value.amounts.tp,value.amounts.dp,value.entries.map(entry=>[entry.itemId,entry.name,entry.type,entry.xp,entry.tp,entry.direction,entry.start.raw,entry.start.base,entry.start.gained,entry.start.tick]),value.seasons??[],value.training??null,value.downtime??null]);
@@ -187,10 +188,18 @@ export async function saveReadableDistribution(actor,user,role,draft,fingerprint
 
 const exchangeSeasonHeaders=['Reward reference','Choice','Characteristic','Value before','Ticks before','Native tick before'];
 const exchangeLinkHeaders=['DM revision'];
+const exchangeAwardHeaders=['Award','Change'];
+export function withPublishedAwards(notes,rewards){
+  if(!rewards.length)return notes;
+  const points=ranges(notes).POINTS.inner;
+  return replaceExchangeBlocks(notes,{POINTS:points+'<h4>DM awards</h4>'+makeTable(exchangeAwardHeaders,rewards.map(reward=>[reward.name,awardText(reward).slice(reward.name.length+1)]))});
+}
 function exchangeBlock(kind,inner){return '<p>'+marker(kind,'BEGIN')+'</p>'+inner+'<p>'+marker(kind,'END')+'</p>';}
 function replaceExchangeBlocks(html,contents){const blocks=ranges(html);let result=html;for(const kind of Object.keys(contents).sort((a,b)=>blocks[b].start-blocks[a].start))result=result.slice(0,blocks[kind].start)+exchangeBlock(kind,contents[kind])+result.slice(blocks[kind].end);return result;}
 function readExchangeNotes(html,snapshot,blocks,docs,points,wishes,fingerprint) {
-  if(points.values[0]!=='6'||wishes.values[0]!=='6'||points.tables.length!==5||wishes.tables.length!==6||points.values[1]!==snapshot.uuid||wishes.values[1]!==snapshot.uuid||points.values[5]!=='GM declaration')throw new Error('Invalid DM / PC exchange format.');
+  if(points.values[0]!=='6'||wishes.values[0]!=='6'||![5,6].includes(points.tables.length)||wishes.tables.length!==6||points.values[1]!==snapshot.uuid||wishes.values[1]!==snapshot.uuid||points.values[5]!=='GM declaration')throw new Error('Invalid DM / PC exchange format.');
+  const awards=points.tables[5]?tableData(points.tables[5],exchangeAwardHeaders):[];
+  points.tables[5]?.remove();
   const link=tableData(wishes.tables[5],exchangeLinkHeaders);
   if(link.length!==1||link[0][0]!==points.values[2])throw new Error('This request refers to an obsolete DM synchronization. Reload the notes.');
   const assigned=tableData(points.tables[2],seasonHeaders),choices=tableData(wishes.tables[4],exchangeSeasonHeaders);
@@ -207,7 +216,7 @@ function readExchangeNotes(html,snapshot,blocks,docs,points,wishes,fingerprint) 
   points.tables[0].outerHTML=legacyMeta;wishes.tables[0].outerHTML=legacyMeta;
   const normalized=replaceExchangeBlocks(html,{POINTS:docs[0].body.innerHTML,WISHES:docs[1].body.innerHTML});
   const loaded=readReadableDistribution(normalized,snapshot);
-  return {...loaded,format:6,fingerprint,revision:wishes.values[2],updatedAt:wishes.values[4],sharedRevision:points.values[2],requestAuthor:wishes.values[3]};
+  return {...loaded,format:6,fingerprint,revision:wishes.values[2],updatedAt:wishes.values[4],sharedRevision:points.values[2],requestAuthor:wishes.values[3],...(awards.length?{awards}:{})};
 }
 function writeExchangeNotes(generated,original,snapshot,user,loaded,revision) {
   if(!user.isGM&&loaded.format!==6)throw new Error('The DM must save / synchronize this character with the new Manager before you can submit a request.');

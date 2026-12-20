@@ -1,4 +1,6 @@
 import { attachTeamManager } from './team-application.mjs';
+import { listManagerGroups, saveRoundDraft } from './team-rounds.mjs';
+import { awardText, planAwards } from './awards.mjs';
 import { cancelUnappliedDistribution } from './team-rounds.mjs';
 import { attachReferenceManager } from './reference-application.mjs';
 import { saveCharacterReference } from './actor-reference.mjs';
@@ -72,8 +74,9 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.exportAfter=false;
     this.lastExports=new Map();
     this.screen='summary';
+    this.awardDrafts=new Map();
   }
-  get title() { return 'RQ compagnon Manager DM · v0.18.11'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.15'; }
   loadState(snapshot) {
     requireGM();
     const active=transactionStore(game.actors.get(snapshot.id)).active;
@@ -86,19 +89,48 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
   async _prepareContext(options) {
     requireGM();
     this.dossierError=null;
-    const candidates=listActors(game.actors,game.user,'gm');
+    let candidates=listActors(game.actors,game.user,'gm');
+    let groups=[];
+    try {groups=await listManagerGroups();}catch {/* Character tools remain available without a groups index. */}
+    this.characterTeams=groups.filter(group=>group.kind==='team').sort((a,b)=>a.name.localeCompare(b.name));
+    const openDrafts=groups.filter(group=>group.kind==='draft'&&!group.publishedAs&&!groups.some(round=>round.kind==='round'&&round.sourceDraft===group.id));
+    if(this.roundDraft===undefined&&openDrafts.length===1&&!this.roundName)this.loadRoundDraft(openDrafts[0]);
+    this.distributionNames=new Map(groups.filter(group=>group.kind==='round').map(group=>[group.id,group.name]));
+    const team=this.characterTeams.find(team=>team.id===this.characterTeamId);
+    if(team)candidates=candidates.filter(row=>team.members.some(member=>member.uuid===game.actors.get(row.id)?.uuid));
+    if(!candidates.some(row=>row.id===this.actorId))this.actorId=candidates[0]?.id??null;
     const actor=game.actors.get(candidates.some(row=>row.id===this.actorId)?this.actorId:candidates[0]?.id);
     if(actor?.flags?.world?.companionManager?.schema===2)try{await loadDMDossier(actor);}catch(error){dmDossiers.delete(actor.uuid);this.dossierError=error.message;}
-    return super._prepareContext(options);
+    if(!candidates.length){const context=await super._prepareContext(options);this.actorId=null;return {...context,actors:[],snapshot:null};}
+    return {...await super._prepareContext(options),actors:candidates};
+  }
+  loadRoundDraft(draft){
+    for(const uuid of Object.keys(this.roundDraft?.awards??{}))this.awardDrafts.delete(uuid);
+    this.roundDraft=draft;this.roundCreateOpen=true;this.roundTeamId=draft.teamId;this.roundName=draft.name;
+    this.roundAmounts=draft.amounts;this.roundSeasonList=draft.seasonList;this.roundExceptions=draft.exceptions;
+    for(const [uuid,awards] of Object.entries(draft.awards??{}))this.awardDrafts.set(uuid,awards);
+  }
+  hasRoundDraftFor(actor){
+    return this.characterTeams?.find(team=>team.id===this.roundDraft?.teamId)?.members.some(member=>member.uuid===actor.uuid)===true&&!this.roundDraft.exceptions?.[actor.uuid]?.excluded;
   }
   async _renderHTML(context) {
     requireGM();
     this.reviewedStatChanges=null;
+    this.reviewedRewards=null;
     const root=await super._renderHTML(context);
     root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.18.11 · Publish team rewards together; review and apply each character separately.';
+    root.querySelector('footer').textContent='v0.18.15 · Publish team rewards together; review and apply each character separately.';
+    const selection=root.querySelector('.kp-selection');
+    const filter=document.createElement('label');
+    filter.innerHTML=`Team<select data-character-team><option value="">All characters</option>${(this.characterTeams??[]).map(team=>`<option value="${escapeHTML(team.id)}">${escapeHTML(team.name)}</option>`).join('')}</select>`;
+    const teamSelect=filter.querySelector('select');teamSelect.value=this.characterTeamId??'';
+    selection.prepend(filter);
+    teamSelect.onchange=()=>{
+      if(this.downtimeEditor?.dirty){teamSelect.value=this.characterTeamId??'';ui.notifications.warn('Save or close the private downtime editor first.');return;}
+      this.characterTeamId=teamSelect.value;this.filters.category='';void this.refresh();
+    };
     const save=root.querySelector('[data-save]');
     if(save)save.textContent='Save changes';
     const reload=root.querySelector('[data-reload]');
@@ -126,6 +158,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       if(this.states.get(actor.id)?.error){const panel=root.querySelector('.kp-player-panel');const nav=document.createElement('div');nav.className='kp-screen-nav';nav.innerHTML='<button type="button" data-screen-tab="summary">Summary</button>';panel.prepend(nav);this.screen='summary';this.managerMode='maintenance';}
       this.attachCharacteristics(root,actor,context.snapshot);
       this.attachManagerMaintenance(root,actor);
+      this.attachAwards(root,actor,context.snapshot);
       const actions=document.createElement('div');actions.className='kp-dm-update';
       actions.innerHTML=`<button type="button" data-apply>${active?'Resume interrupted update':'Apply progression to sheet'}</button><label><input type="checkbox" data-export-after ${this.exportAfter?'checked':''}> Export after update</label><p data-apply-status></p>`;
       const summary=root.querySelector('[data-screen=summary]');
@@ -139,12 +172,12 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       const validation=document.createElement('section');validation.className='kp-validation';
       summary.prepend(validation,actions);
       let reviewed=null,increase=[];
-      const reviewSignature=plan=>JSON.stringify([plan.fingerprint,plan.balances,plan.changes,plan.styleChecks,plan.statChanges,plan.downtimeChanges?.before,plan.downtimeChanges?.changes]);
+      const reviewSignature=plan=>JSON.stringify([plan.fingerprint,plan.balances,plan.changes,plan.styleChecks,plan.statChanges,plan.reputationChange,plan.downtimeChanges?.before,plan.downtimeChanges?.changes]);
       const refreshReview=()=>{
         const state=this.states.get(actor.id),snapshot=readPlayerActor(actor,game.user,'gm');
         const pending=transactionStore(actor).active;
         const esc=escapeHTML,heading='<h3>Validation — saved requests</h3>';
-        reviewed=null;this.reviewedStatChanges=null;actions.querySelector('[data-apply]').disabled=true;
+        reviewed=null;this.reviewedStatChanges=null;this.reviewedRewards=null;actions.querySelector('[data-apply]').disabled=true;
         if(!this.dossierReady||state?.error){validation.innerHTML=heading+'<p>Repair or initialize the dossier in Maintenance.</p>';return;}
         const draft=pending?.plan?.draft??state.draft;
         const rowNames=new Map(snapshot.rows.map(row=>[row.id,row.name]));
@@ -169,6 +202,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           return `<li>${esc(rowNames.get(change.id)??change.name)} · ${esc(before??'—')}% → ${esc(change.rawAfter)}%${full===null?'':` raw · ${esc(full)}% full after`}${change.before.hasExperience&&!change.after.hasExperience?' · clears Exp. Tick':''}</li>`;
         });
         const seasons=(draft.seasons??[]).map(reward=>`<li>${esc(reward.season)} · ${esc(reward.choice==='tp'?'2 TP':reward.choice==='stat'?'1 tick → '+trainingStats[reward.stat]:'Choice pending')}</li>`);
+        const awards=(plan?.rewards??[]).map(reward=>`<li>${esc(awardText(reward))}${reward.name==='Reputation'?` · ${plan.reputationChange.before??0}% → ${plan.reputationChange.after}%`:''}</li>`);
         const ticks=(plan?.statChanges??[]).map(change=>`<li>${esc(trainingStats[change.key]??change.key)} · ${change.before.ticks} → ${change.after.ticks} ticks${change.spent?` · ${change.before.value} → ${change.after.value} (+1, spends ${change.spent})`:''}</li>`);
         const statChoices=!pending&&!error&&plan?.statOptions.length?`<fieldset><legend>Spend characteristic ticks</legend><p>Choose any increases to apply after XP/TP. Available ticks include this distribution’s seasonal rewards. Derived skill modifiers may change.</p>${plan.statOptions.map(row=>`<label class="kp-stat-choice"><input type="checkbox" data-review-increase="${row.key}" ${increase.includes(row.key)?'checked':''}> ${row.label} ${row.value} → ${row.value+1} · ${row.cost} of ${row.ticks} ticks</label>`).join('')}</fieldset>`:'';
         const downtime=(draft.downtime?.requests??[]).map(request=>{
@@ -177,8 +211,9 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
         });
         const list=(name,rows)=>`<h4>${name}</h4>${rows.length?'<ul>'+rows.join('')+'</ul>':'<p>None.</p>'}`;
         validation.innerHTML=heading+(error?`<p class="kp-help">${esc(error)}</p>`:'')+`<table><thead><tr><th>Resource</th><th>Available</th><th>Allocated</th><th>Remaining</th></tr></thead><tbody>${['xp','tp','dp'].map(key=>`<tr><th>${key.toUpperCase()}</th><td>${esc(amounts[key]??'—')}</td><td>${esc(used[key])}</td><td>${esc(amounts[key]==null?'—':amounts[key]-used[key])}</td></tr>`).join('')}</tbody></table>`+list('Skill, rune and passion choices',items)+list('Changes to sheet',effects)+list('Seasonal rewards',seasons)+statChoices+list('Characteristic changes',ticks)+list('Downtime requests',downtime);
+        if(awards.length)validation.insertAdjacentHTML('beforeend',list('DM awards',awards));
         if(plan&&!error){
-          reviewed=reviewSignature(plan);this.reviewedStatChanges=plan.statChanges;
+          reviewed=reviewSignature(plan);this.reviewedStatChanges=plan.statChanges;this.reviewedRewards=plan.rewards;
           actions.querySelector('[data-apply]').disabled=false;
         }
       };
@@ -192,7 +227,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       const updateActions=()=>{
         const state=this.states.get(actor.id),beingReviewed=this.screen==='summary';
         const controls=root.querySelector('[data-save-actions]');
-        if(controls)controls.hidden=beingReviewed&&!state?.dirty;
+      if(controls)controls.hidden=beingReviewed&&!state?.dirty||this.screen==='awards'&&Boolean(root.querySelector('[data-save-awards-to-draft]'));
         if(reload){
           if(beingReviewed)options.append(reload);
           else if(reloadHome)reloadHome.append(reload);
@@ -204,7 +239,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       for(const tab of root.querySelectorAll('[data-screen-tab]'))tab.addEventListener('click',updateActions);
       const updateMarkdown=this.updateMarkdownSummary;
       this.updateMarkdownSummary=()=>{updateActions();updateMarkdown?.();};
-      updateActions();
+      this.updateMarkdownSummary();
       actions.querySelector('[data-export-after]').addEventListener('change',event=>{this.exportAfter=event.target.checked;});
       actions.querySelector('[data-apply]').addEventListener('click',async()=>{
         const controls=[...root.querySelectorAll('input,select,button')],disabled=controls.map(control=>control.disabled);
@@ -228,7 +263,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           if(confirmed!==true)return;
           const current=transactionStore(actor).active?.plan??progressionPlan(actor,game.user,increase);
           if(reviewSignature(current)!==signature)throw new Error('The saved choices changed during confirmation. Review Summary again.');
-          await applyProgression(actor,game.user,plan.fingerprint,{increase:plan.statChanges?.filter(change=>change.spent).map(change=>change.key),expectedStats:plan.statChanges});
+          await applyProgression(actor,game.user,plan.fingerprint,{increase:plan.statChanges?.filter(change=>change.spent).map(change=>change.key),expectedStats:plan.statChanges,expectedAwards:[plan.rewards,plan.reputationChange]});
           ui.notifications.info('Progression and downtime applied and verified. All activities saved in the DM compendium. Points and wishes cleared.');
           this.loadState(readPlayerActor(actor,game.user,'gm'));
           if(this.exportAfter) {
@@ -245,6 +280,68 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     }
     await attachTeamManager(this,root);
     return root;
+  }
+  attachAwards(root,actor,snapshot){
+    if(this.states.get(actor.id)?.error)return;
+    const panel=root.querySelector('.kp-player-panel'),nav=panel.querySelector('.kp-screen-nav'),esc=escapeHTML;
+    const section=document.createElement('section');section.className='kp-screen';section.dataset.screen='awards';
+    panel.insertBefore(section,panel.querySelector('[data-state]'));
+    const tab=document.createElement('button');tab.type='button';tab.textContent='Awards';tab.dataset.screenTab='awards';
+    nav.querySelector('[data-screen-tab=training]').after(tab);
+    const linked=this.hasRoundDraftFor(actor);
+    const draft=this.awardDrafts.get(actor.uuid)??dmDossiers.get(actor.uuid)?.data.synchronization?.awards,published=this.states.get(actor.id)?.awards??[];
+    section.innerHTML=`<h3>Awards</h3><p>Prepare rewards for this character. Use Save changes to publish them with an individual distribution, or preview a team distribution to include them.</p><fieldset><legend>Tick awards</legend><div class="kp-training-settings">${Object.entries(trainingStats).map(([key,label])=>`<label>${label}<input type="number" min="1" step="1" data-award-stat="${key}" value="${draft?.ticks?.[key]??''}"></label>`).join('')}</div></fieldset><label>Reputation change (percentage points)<input type="number" step="1" data-award-reputation value="${draft?.reputation||''}"></label><p>Current reputation: ${esc(actor.system.background.reputation??0)}%</p><fieldset><legend>Free percentage bonuses</legend><div data-award-bonuses></div><button type="button" data-add-award-bonus>Add bonus</button></fieldset><h4>Published awards</h4><p>${published.map(row=>esc(row.join(' '))).join(' · ')||'None'}</p><p data-award-error aria-live="polite"></p>`;
+    const area=section.querySelector('[data-award-bonuses]');
+    if(linked)section.querySelector('p').textContent='Distribution draft: '+this.roundDraft.name+'. Save awards to attach them without publishing.';
+    const items=snapshot.rows.filter(row=>!row.combatStyle?.issues.length&&!row.memberOfStyles?.length);
+    const read=()=>{
+      const ticks=Object.fromEntries([...section.querySelectorAll('[data-award-stat]')].filter(input=>input.value!=='').map(input=>[input.dataset.awardStat,Number(input.value)]));
+      const bonuses=[...area.children].map(row=>({id:row.querySelector('select').value,count:Number(row.querySelector('input').value)}));
+      return {ticks,bonuses,reputation:Number(section.querySelector('[data-award-reputation]').value)};
+    };
+    const saveDraft=()=>{
+      const awards=read();
+      for(const input of section.querySelectorAll('input'))if(input.validity.badInput){awards.reputation=NaN;break;}
+      this.awardDrafts.set(actor.uuid,awards);
+      const error=section.querySelector('[data-award-error]');
+      try{
+        if([...section.querySelectorAll('input')].some(input=>!input.validity.valid))throw new Error('Enter whole numbers in the permitted range.');
+        planAwards(actor,snapshot,awards);error.textContent='';return awards;
+      }catch(reason){error.textContent=reason.message;return null;}
+    };
+    if(linked){
+      const save=document.createElement('button');save.type='button';save.dataset.saveAwardsToDraft='';save.textContent='Save awards to draft';section.append(save);
+      save.onclick=async()=>{
+        const awards=saveDraft();
+        if(!awards)return;
+        save.disabled=true;
+        try {
+          const current=this.roundDraft;
+          this.roundDraft=await saveRoundDraft({...current,awards:{...current.awards,[actor.uuid]:awards}});
+          ui.notifications.info('Awards saved to the distribution draft.');
+        }catch(error){ui.notifications.error(error.message);}
+        finally{save.disabled=false;}
+      };
+    }
+    const addBonus=({id='',count=''}={})=>{
+      const row=document.createElement('div');row.className='kp-actions';
+      row.innerHTML=`<label>Skill, passion or rune<select><option value="">Choose an entry</option>${items.map(item=>`<option value="${esc(item.id)}">${esc(item.name)} (${esc(item.type)}, ${esc(item.effective??item.raw)}%)</option>`).join('')}</select></label><label>Bonus (%)<input type="number" min="1" step="1" value="${esc(count||'')}"></label><button type="button">Remove</button>`;
+      row.querySelector('select').value=id;
+      row.querySelector('button').onclick=()=>{row.remove();saveDraft();};
+      area.append(row);
+    };
+    for(const bonus of draft?.bonuses??[])addBonus(bonus);
+    section.addEventListener('input',saveDraft);
+    section.querySelector('[data-add-award-bonus]').onclick=()=>{addBonus();saveDraft();};
+    const show=()=>{section.hidden=this.screen!=='awards';tab.setAttribute('aria-pressed',String(!section.hidden));};
+    for(const other of nav.children)other.addEventListener('click',show);
+    tab.addEventListener('click',()=>{
+      this.screen='awards';
+      for(const screen of panel.querySelectorAll('[data-screen]'))screen.hidden=screen!==section;
+      for(const button of nav.children)button.setAttribute('aria-pressed',String(button===tab));
+      root.querySelector('[data-save-actions]').hidden=Boolean(linked);
+    });
+    show();
   }
   editTrainingConversion(container,actor,id,state) {
     try {
@@ -441,7 +538,8 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
         <p>Tick cost (+1): current value ≤9: 1 · 10–15: 2 · 16–17: 3 · 18–19: 4 · 20: 5.</p>
         <p class="kp-help">This table applies to a species maximum of 21. Save the settings above before updating characteristics. INT and SIZ are displayed for reference and cannot be increased by training.</p>
         <div class="kp-characteristics-table"><table><thead><tr><th>Characteristic</th><th>Current</th><th>Maximum</th><th>Ticks</th><th>Experience</th><th>Force ticks</th><th>Cost +1</th><th>After application</th></tr></thead><tbody>${rows.map(row=>`<tr data-characteristic="${row.key}"><td>${row.label}</td><td>${row.value??'—'}</td><td>${row.maximum??'—'}${['intelligence','size'].includes(row.key)?' (no training)':''}</td><td>${row.ticks}</td><td data-characteristic-experience>${row.checked?'✓':'—'}</td><td><input type="number" min="0" max="1000000" step="1" data-force-ticks="${row.key}" placeholder="Unchanged" aria-label="Force ${row.label} ticks"></td><td>${row.cost??'—'}</td><td>${row.eligible?`${row.value+1} · ${row.ticks-row.cost} ticks left`:escapeHTML(row.reason||'Not enough ticks')}</td></tr>`).join('')}</tbody></table></div>
-        <div class="kp-actions"><button type="button" data-save-characteristic-ticks>Save forced ticks</button><button type="button" data-apply-characteristics ${rows.some(row=>row.eligible)?'':'disabled'}>Apply characteristic increases</button></div><p data-characteristic-status></p>`;
+        <div class="kp-actions"><button type="button" data-save-characteristic-ticks>Save forced ticks</button><button type="button" data-apply-characteristics ${rows.some(row=>row.eligible)?'':'disabled'}>Apply characteristic increases</button></div>
+        <p data-characteristic-status></p>`;
       for(const input of screen.querySelectorAll('[data-force-ticks]'))input.value=entered.get(input.dataset.forceTicks)??'';
       const run=async mode=>{
         const controls=[...root.querySelectorAll('input,select,button')],disabled=controls.map(control=>control.disabled);
@@ -451,11 +549,11 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
           if(this.downtimeEditor?.dirty)throw new Error('Save private downtime details first.');
           if(state.dirty)throw new Error('Save the distribution or reload the notes before changing characteristics.');
           const inputs=[...screen.querySelectorAll('[data-force-ticks]')],forced={};
-          if(mode!=='force'&&inputs.some(input=>input.value!==''))throw new Error('Save or clear the forced tick fields before collecting ticks or applying increases.');
+          if(mode!=='force'&&inputs.some(input=>input.value!==''||input.validity.badInput))throw new Error('Save or clear the forced tick fields first.');
           if(mode==='force')for(const input of inputs)if(input.value!=='')forced[input.dataset.forceTicks]=Number(input.value);
           const options={mode,forced,rule},plan=characteristicPlan(actor,options);
           controls.forEach(control=>{control.disabled=true;});
-          const confirmed=await foundry.applications.api.DialogV2.confirm({window:{title:mode==='collect'?'Collect characteristic Experience ticks':mode==='increase'?'Apply characteristic increases':'Set characteristic tick counters'},content:`<p><strong>Have you exported a backup of ${escapeHTML(actor.name)}?</strong></p><ul>${plan.changes.map(change=>`<li>${change.label}: ${change.before.value} → ${change.after.value}; ticks ${change.before.ticks} → ${change.after.ticks}${change.spent?` (${change.spent} spent)`:''}${mode==='collect'?'; Experience toggle cleared':''}</li>`).join('')}</ul><p>Rule: ${escapeHTML(rule??'not selected')}. ${mode==='collect'?'One new tick per checked Experience toggle; those toggles will be cleared.':mode==='increase'?'One point per eligible characteristic.':'Entered counts replace existing counts; blank fields stay unchanged.'} ${this.exportAfter?'Export after update is enabled.':''}</p>`,yes:{label:'Apply',icon:'fas fa-check'},no:{label:'Cancel',default:true}});
+          const confirmed=await foundry.applications.api.DialogV2.confirm({window:{title:mode==='collect'?'Collect characteristic Experience ticks':mode==='increase'?'Apply characteristic increases':'Set characteristic tick counters'},content:`<p><strong>Have you exported a backup of ${escapeHTML(actor.name)}?</strong></p><ul>${plan.changes.map(change=>`<li>${change.label}: ${change.before.value} → ${change.after.value}; ticks ${change.before.ticks} → ${change.after.ticks}${change.spent?` (${change.spent} spent)`:''}${mode==='collect'?'; Experience toggle cleared':''}</li>`).join('')}</ul><p>${mode==='collect'?'One new tick per checked Experience toggle; those toggles will be cleared.':mode==='increase'?'One point per eligible characteristic.':'Entered counts replace existing counts; blank fields stay unchanged.'} ${this.exportAfter?'Export after update is enabled.':''}</p>`,yes:{label:'Apply',icon:'fas fa-check'},no:{label:'Cancel',default:true}});
           if(confirmed!==true)return;
           await applyCharacteristics(actor,options,game.user,plan);
           this.loadState(readPlayerActor(actor,game.user,'gm'));

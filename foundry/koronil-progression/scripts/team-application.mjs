@@ -1,7 +1,9 @@
 import { escapeHTML } from './core.mjs';
+import { awardText } from './awards.mjs';
 import { initializeDMPack } from './dm-compendium.mjs';
 import { seasons } from './season-training.mjs';
 import { groupActors, listManagerGroups, saveManagerTeam, previewManagerRound, createManagerRound, resumeManagerRound, trackManagerRound, cancelManagerRound, exportRoundBackup, roundRestorePlan, restoreRoundCharacter } from './team-rounds.mjs';
+import { saveRoundDraft, markRoundDraftPublished } from './team-rounds.mjs';
 
 export async function attachTeamManager(app,root) {
   const esc=escapeHTML,footer=root.querySelector('footer');
@@ -41,6 +43,8 @@ export async function attachTeamManager(app,root) {
       return;
     }
     const rounds=groups.filter(g=>g.kind==='round').sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+    const drafts=groups.filter(g=>g.kind==='draft'&&!g.publishedAs&&!rounds.some(round=>round.sourceDraft===g.id)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+    if(app.roundDraft===undefined&&drafts.length===1&&!app.roundName)app.loadRoundDraft(drafts[0]);
     const activeRound=rounds.find(r=>r.id===app.managerRoundId)??rounds[0];
     const team=teams.find(t=>t.id===app.roundTeamId)??teams[0];
     panel.innerHTML=`<h3>Distribution Rounds</h3><p>Send the same base rewards to a team, then review and apply each character separately.</p>
@@ -50,8 +54,13 @@ export async function attachTeamManager(app,root) {
       <div class="kp-group-line"><label>Seasonal reward<select data-round-season>${seasons.map(season=>`<option>${esc(season)}</option>`).join('')}</select></label><button type="button" data-round-season-add>Add reward</button><span data-round-seasons></span></div>
       <p class="kp-help">Leave an override blank to use the team amount. Uncheck Include for absent characters.</p>
       <div class="kp-group-table"><table><thead><tr><th>Include</th><th>Character</th><th>XP override</th><th>TP override</th><th>DP override</th><th>Season rewards</th></tr></thead><tbody>${team.members.map(m=>`<tr data-round-member="${esc(m.uuid)}"><td><input type="checkbox" data-include checked aria-label="Include ${esc(m.name)}"></td><td>${esc(m.name)}</td>${['xp','tp','dp'].map(k=>`<td><input data-override="${k}" aria-label="${k.toUpperCase()} for ${esc(m.name)}" type="number" min="0" max="1000000" step="1" placeholder="Team"></td>`).join('')}<td><label><input type="checkbox" data-skip-seasons> Skip</label></td></tr>`).join('')}</tbody></table></div>
-      <button type="submit">Preview distribution</button></form><div data-round-preview></div>`:'<p>Create a team in Teams first.</p>'}</details>
-      <h3>Follow-up</h3>${activeRound?`<div class="kp-group-line"><label>Distribution<select data-round-select>${rounds.map(r=>`<option value="${esc(r.id)}" ${r===activeRound?'selected':''}>${esc(r.name)} · ${esc(r.teamName)} · ${esc(r.createdAt.slice(0,10))}</option>`).join('')}</select></label><button type="button" data-round-reload>Refresh status</button></div><div data-round-tracking></div>`:'<p>No distribution has been published yet.</p>'}`;
+      <button type="button" data-save-round-draft>Save draft</button><button type="submit">Preview distribution</button></form><div data-round-preview></div>`:'<p>Create a team in Teams first.</p>'}</details>
+      <h3>Follow-up</h3><div data-round-drafts>${drafts.map(draft=>`<p><button type="button" data-open-round-draft="${esc(draft.id)}">${esc(draft.name)} · ${esc(draft.teamName)} · Draft</button></p>`).join('')}</div>${activeRound?`<div class="kp-group-line"><label>Distribution<select data-round-select>${rounds.map(r=>`<option value="${esc(r.id)}" ${r===activeRound?'selected':''}>${esc(r.name)} · ${esc(r.teamName)} · ${esc(r.createdAt.slice(0,10))}</option>`).join('')}</select></label><button type="button" data-round-reload>Refresh status</button></div><div data-round-tracking></div>`:'<p>No distribution has been published yet.</p>'}`;
+    for(const button of panel.querySelectorAll('[data-open-round-draft]'))button.onclick=()=>run(async()=>{
+      const draft=drafts.find(entry=>entry.id===button.dataset.openRoundDraft);
+      if(app.roundDraft?.id===draft.id){details.open=true;return;}
+      app.loadRoundDraft(draft);await renderGroups();
+    });
     const details=panel.querySelector('[data-round-create]');
     details.ontoggle=()=>{app.roundCreateOpen=details.open;};
     const form=panel.querySelector('[data-round-form]');
@@ -59,7 +68,29 @@ export async function attachTeamManager(app,root) {
       const previewNode=panel.querySelector('[data-round-preview]');
       const seasonNode=form.querySelector('[data-round-seasons]');
       let seasonList=[...(app.roundSeasonList??[])],formRevision=0;
-      const remember=()=>{app.roundName=form.elements.roundName.value;app.roundAmounts=Object.fromEntries(['xp','tp','dp'].map(k=>[k,form.elements[k].value]));app.roundSeasonList=seasonList;};
+      const recipientRows=[...form.querySelectorAll('[data-round-member]')];
+      for(const row of recipientRows){
+        const saved=app.roundExceptions?.[row.dataset.roundMember];
+        if(!saved)continue;
+        row.querySelector('[data-include]').checked=!saved.excluded;
+        row.querySelector('[data-skip-seasons]').checked=Boolean(saved.skipSeasons);
+        for(const input of row.querySelectorAll('[data-override]'))input.value=saved[input.dataset.override]??'';
+      }
+      const remember=()=>{
+        app.roundName=form.elements.roundName.value;
+        app.roundAmounts=Object.fromEntries(['xp','tp','dp'].map(k=>[k,form.elements[k].value]));
+        app.roundSeasonList=seasonList;
+        app.roundExceptions=Object.fromEntries(recipientRows.map(tr=>[tr.dataset.roundMember,{excluded:!tr.querySelector('[data-include]').checked,skipSeasons:tr.querySelector('[data-skip-seasons]').checked,...Object.fromEntries([...tr.querySelectorAll('[data-override]')].map(input=>[input.dataset.override,input.value]))}]));
+      };
+      const currentAwards=()=>Object.fromEntries(team.members.filter(member=>app.awardDrafts?.has(member.uuid)).map(member=>[member.uuid,app.awardDrafts.get(member.uuid)]));
+      const draftOptions=()=>({id:app.roundDraft?.id,revision:app.roundDraft?.revision,teamId:team.id,name:app.roundName,amounts:app.roundAmounts,seasonList,exceptions:app.roundExceptions,awards:currentAwards()});
+      const persistDraft=async()=>{
+        app.roundDraft=await saveRoundDraft(draftOptions());
+        panel.querySelector('[data-round-drafts]').replaceChildren(...[
+          ...Array.from(panel.querySelectorAll('[data-open-round-draft]')).filter(button=>button.dataset.openRoundDraft!==app.roundDraft.id).map(button=>button.parentElement),
+          draftRow(app.roundDraft)
+        ]);
+      };
       const clearPreview=()=>{formRevision++;previewNode.replaceChildren();remember();};
       const renderSeasons=()=>{
         seasonNode.innerHTML=seasonList.map((season,i)=>`<button type="button" data-remove-round-season="${i}" title="Remove reward">${esc(season)} ×</button>`).join(' ')||'None';
@@ -67,14 +98,15 @@ export async function attachTeamManager(app,root) {
       };
       renderSeasons();
       form.oninput=clearPreview;
-      form.elements.team.onchange=()=>{remember();app.roundTeamId=form.elements.team.value;void run(renderGroups);};
+      form.elements.team.onchange=()=>{remember();app.roundDraft=null;app.roundExceptions={};app.roundTeamId=form.elements.team.value;void run(renderGroups);};
+      form.querySelector('[data-save-round-draft]').onclick=()=>run(async()=>{remember();await persistDraft();ui.notifications.info('Distribution saved as an unpublished draft.');});
       form.querySelector('[data-round-season-add]').onclick=()=>{if(seasonList.length<100)seasonList.push(form.querySelector('[data-round-season]').value);clearPreview();renderSeasons();};
       form.onsubmit=event=>{
         event.preventDefault();remember();
         const revision=++formRevision;
-        const exceptions=Object.fromEntries([...form.querySelectorAll('[data-round-member]')].map(tr=>[tr.dataset.roundMember,{excluded:!tr.querySelector('[data-include]').checked,skipSeasons:tr.querySelector('[data-skip-seasons]').checked,...Object.fromEntries([...tr.querySelectorAll('[data-override]')].map(input=>[input.dataset.override,input.value]))}]));
         void run(async()=>{
-          const preview=await previewManagerRound({teamId:team.id,name:app.roundName,amounts:app.roundAmounts,seasonList,exceptions,isDirty});
+          const preview=await previewManagerRound({...draftOptions(),isDirty});
+          await persistDraft();
           if(formRevision!==revision||!panel.contains(form))return;
           const included=preview.rows.filter(r=>r.included);
           previewNode.innerHTML='<h4>Publication preview</h4>'+roundTable(preview.rows.map(r=>({...r,status:r.included?r.error?'Blocked':'Ready':'Excluded',detail:r.included?r.error:''})))+`<button type="button" data-round-publish ${!included.length||included.some(r=>r.error)?'disabled':''}>Publish to ${included.length} character(s)</button>`;
@@ -84,8 +116,11 @@ export async function attachTeamManager(app,root) {
           publishButton.before(backupChoice);
           publishButton.onclick=()=>run(async()=>{
             if(formRevision!==revision)return;
-            const round=await createManagerRound(preview,{backup:backupChoice.querySelector('input').checked});
-            app.managerRoundId=round.id;app.roundCreateOpen=false;app.roundName='';app.roundAmounts=null;app.roundSeasonList=[];
+            const draft=app.roundDraft;
+            const round=await createManagerRound(preview,{backup:backupChoice.querySelector('input').checked,draft});
+            for(const row of round.rows)app.awardDrafts?.delete(row.uuid);
+            app.managerRoundId=round.id;app.roundDraft=null;app.roundCreateOpen=false;app.roundName='';app.roundAmounts=null;app.roundSeasonList=[];app.roundExceptions={};
+            try{await markRoundDraftPublished(draft,round);}catch(error){ui.notifications.warn(error.message);}
             try{await resumeManagerRound(round.id,{isDirty});}finally{await renderGroups();}
           });
         });
@@ -119,14 +154,21 @@ export async function attachTeamManager(app,root) {
           const actor=groupActors().find(a=>a.uuid===button.dataset.openRoundActor);
           if(!actor)throw new Error('This character is no longer available.');
           if(app.downtimeEditor?.dirty)throw new Error('Save or close the private downtime editor first.');
-          app.actorId=actor.id;app.filters.category='';app.screen='summary';app.managerMode='character';await app.refresh();
+          app.actorId=actor.id;
+          if(!app.characterTeams?.find(team=>team.id===app.characterTeamId)?.members.some(member=>member.uuid===actor.uuid))app.characterTeamId='';
+          app.filters.category='';app.screen='summary';app.managerMode='character';await app.refresh();
         });
       }
       await loadTracking();
     }
   }
+  function draftRow(draft){
+    const row=document.createElement('p'),button=document.createElement('button');
+    button.type='button';button.dataset.openRoundDraft=draft.id;button.textContent=draft.name+' · '+draft.teamName+' · Draft';
+    button.onclick=()=>{panel.querySelector('[data-round-create]').open=true;};row.append(button);return row;
+  }
   function roundTable(rows,links=false) {
-    return '<div class="kp-group-table"><table><thead><tr><th>Character</th><th>XP</th><th>TP</th><th>DP</th><th>Season rewards</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>`<tr><td>${links?`<button type="button" data-open-round-actor="${esc(r.uuid)}">${esc(r.name)}</button>`:esc(r.name)}</td><td>${esc(r.amounts.xp)}</td><td>${esc(r.amounts.tp)}</td><td>${esc(r.amounts.dp)}</td><td><div class="kp-season-inline">${esc(r.seasons.join(' · ')||'—')}</div></td><td><strong>${esc(r.status)}</strong>${r.detail?`<br><small>${esc(r.detail)}</small>`:''}</td></tr>`).join('')+'</tbody></table></div>';
+    return '<div class="kp-group-table"><table><thead><tr><th>Character</th><th>XP</th><th>TP</th><th>DP</th><th>Season rewards</th><th>Awards</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>`<tr><td>${links?`<button type="button" data-open-round-actor="${esc(r.uuid)}">${esc(r.name)}</button>`:esc(r.name)}</td><td>${esc(r.amounts.xp)}</td><td>${esc(r.amounts.tp)}</td><td>${esc(r.amounts.dp)}</td><td><div class="kp-season-inline">${esc(r.seasons.join(' · ')||'—')}</div></td><td>${esc((r.rewards??[]).map(awardText).join(' · ')||'—')}</td><td><strong>${esc(r.status)}</strong>${r.detail?`<br><small>${esc(r.detail)}</small>`:''}</td></tr>`).join('')+'</tbody></table></div>';
   }
   async function run(operation) {
     if(app.managerGroupsBusy)return;
@@ -150,6 +192,10 @@ export async function attachTeamManager(app,root) {
     for(const button of nav.children)button.setAttribute('aria-pressed',String(button.dataset.managerMode===app.managerMode));
     if(!panel.hidden)await renderGroups();
   }
-  for(const button of nav.children)button.onclick=()=>run(async()=>{app.managerMode=button.dataset.managerMode;await showMode();});
+  for(const button of nav.children)button.onclick=()=>run(async()=>{
+    const previous=app.managerMode;app.managerMode=button.dataset.managerMode;
+    if(previous==='rounds'&&app.managerMode==='character'&&app.roundDraft){await app.refresh();return;}
+    await showMode();
+  });
   try{await showMode();}catch(error){showError(error);}
 }

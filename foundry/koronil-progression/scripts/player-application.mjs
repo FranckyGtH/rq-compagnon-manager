@@ -3,6 +3,7 @@ import { baseline, parseQuantity, canSaveNotes } from './distribution.mjs';
 import { allocationOptions, learningMode, validatePlayerDraft, readPlayerActor, projectedValues, selectionGroup, trainingFootprint } from './player-rules.mjs';
 import { readReadableDistribution, saveReadableDistribution } from './readable-notes.mjs';
 import { seasons, trainingStats, defaultTraining, seasonalTP, availableAmounts, characteristicOptions, validateSeasonTraining, progressionMarkdown, managerProgressionMarkdown } from './season-training.mjs';
+import { awardText, planAwards } from './awards.mjs';
 import { attachDowntime } from './downtime-application.mjs';
 import { downtimeDP } from './downtime-rules.mjs';
 import { managerState, dmDossiers } from './manager-state.mjs';
@@ -19,7 +20,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.actorId=actorId; this.states=new Map();
     this.filters={type:'skill',category:'',search:'',ticksOnly:false,sort:'category'};
   }
-  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.11`; }
+  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.15`; }
   loadState(snapshot) {
     try {
       const loaded=readReadableDistribution(game.actors.get(snapshot.id).system?.background?.biography,snapshot);
@@ -59,9 +60,9 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.tableObservers=[];
     const root=document.createElement('div'); root.className='kp-content';
     const helpGuide=this.role==='gm'?'tuto-mj.md':'tuto-pj.md';
-    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.11</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><div class="kp-intro-actions"><span class="kp-badge">Requests only</span><a class="kp-help-link" href="https://github.com/FranckyGtH/rq-compagnon-manager/blob/main/docs/${helpGuide}" target="_blank" rel="noopener noreferrer" aria-label="Help (opens in a new tab)">Help</a></div></div>
+    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.15</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><div class="kp-intro-actions"><span class="kp-badge">Requests only</span><a class="kp-help-link" href="https://github.com/FranckyGtH/rq-compagnon-manager/blob/main/docs/${helpGuide}" target="_blank" rel="noopener noreferrer" aria-label="Help (opens in a new tab)">Help</a></div></div>
       <div class="kp-selection"><label>Character<select data-actor>${actors.map(actor=>`<option value="${esc(actor.id)}" ${actor.id===this.actorId?'selected':''}>${esc(actor.name)}</option>`).join('')||'<option>No accessible character</option>'}</select></label><button type="button" data-refresh>Refresh sheet</button></div>
-      <footer>v0.18.11 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
+      <footer>v0.18.15 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
     const discard=async()=>!root.querySelector('[data-request-form]')&&!this.states.get(this.actorId)?.dirty||await foundry.applications.api.DialogV2.confirm({window:{title:'Discard unsaved changes?'},content:'<p>Changes you have not saved, including open downtime forms, will be lost.</p>',yes:{label:'Discard changes'},no:{label:'Keep editing',default:true}})===true;
     root.querySelector('[data-actor]').addEventListener('change',async event=>{
       const select=event.target,target=select.value;
@@ -291,7 +292,10 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
         }
         validatePlayerDraft(draft,current());
         controls.forEach(input=>{input.disabled=true;});
-        const saved=await saveReadableDistribution(actor,game.user,this.role,draft,state.fingerprint);
+        const linkedDraft=this.role==='gm'&&this.hasRoundDraftFor?.(actor);
+        const awards=this.role==='gm'&&!linkedDraft?this.awardDrafts?.get(actor.uuid):null;
+        const saved=await saveReadableDistribution(actor,game.user,this.role,draft,state.fingerprint,awards);
+        if(!linkedDraft)this.awardDrafts?.delete(actor.uuid);
         this.states.set(actor.id,{...saved,dirty:false,error:null});
         ui.notifications.info('Request saved to notes. No progression values were applied.');
         await this.refresh();
@@ -339,11 +343,23 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     if(this.role==='gm') {
       const summary=document.createElement('section');summary.className='kp-screen';summary.dataset.screen='summary';screens.set('summary',summary);
       summary.innerHTML='<h3>Obsidian summary</h3><label>Source<select data-summary-source><option value="pending">Pending distribution</option><option value="applied">Last applied distribution</option></select></label><p data-summary-status></p><textarea data-markdown rows="10" readonly aria-label="Markdown summary"></textarea><button type="button" data-copy-summary>Copy Markdown</button>';
-      if(!state.draft.entries.some(entry=>entry.xp||entry.tp)&&!state.draft.seasons.length&&managerState(game.actors.get(snapshot.id)).history?.length)summary.querySelector('[data-summary-source]').value='applied';
+      const currentStore=managerState(game.actors.get(snapshot.id));
+      const character=game.actors.get(snapshot.id),teamDraft=this.hasRoundDraftFor?.(character)?this.roundDraft:null;
+      const hasPending=currentStore.active||teamDraft||state.awards?.length||state.draft.entries.some(entry=>entry.xp||entry.tp)||state.draft.seasons.length||state.draft.downtime?.requests.length;
+      if(!hasPending&&currentStore.history?.length)summary.querySelector('[data-summary-source]').value='applied';
       const fillSummary=()=>{
         const store=managerState(game.actors.get(snapshot.id)),tx=store?.history?.at(-1),applied=summary.querySelector('[data-summary-source]').value==='applied';
-        summary.querySelector('[data-markdown]').value=managerProgressionMarkdown(state.draft,snapshot,store,applied,dmDossiers.get(snapshot.uuid)?.data.downtime,this.reviewedStatChanges);
-        summary.querySelector('[data-summary-status]').textContent=applied?(tx?`Applied ${tx.completedAt}`:'No applied distribution recorded.'):'Preview of the current distribution; changes are pending DM approval.';
+        const dossier=dmDossiers.get(snapshot.uuid)?.data;
+        const round=applied?tx?.plan?.distributionRound:store?.active?.plan?.distributionRound??dossier?.synchronization?.distributionRound;
+        const unpublished=!applied&&!round&&!store.active&&!state.awards?.length&&!state.draft.seasons.length&&!Object.values(state.draft.amounts).some(Boolean)&&!state.draft.entries.length&&!state.draft.downtime?.requests.length?teamDraft:null;
+        const title=round?.name??this.distributionNames?.get(round?.id)??unpublished?.name;
+        let awards=this.reviewedRewards?.map(awardText)??state.awards?.map(([name,change])=>name+' '+change);
+        if(unpublished){
+          try{awards=planAwards(character,snapshot,unpublished.awards?.[snapshot.uuid]).rewards.map(awardText);}
+          catch{awards=[];}
+        }
+        summary.querySelector('[data-markdown]').value=managerProgressionMarkdown(state.draft,snapshot,store,applied,dossier?.downtime,this.reviewedStatChanges,awards,title);
+        summary.querySelector('[data-summary-status]').textContent=applied?(tx?`Applied ${tx.completedAt}`:'No applied distribution recorded.'):unpublished?'Team distribution draft · Not published.':'Preview of the current distribution; changes are pending DM approval.';
       };
       this.updateMarkdownSummary=fillSummary;
       summary.querySelector('[data-summary-source]').addEventListener('change',fillSummary);
@@ -351,6 +367,11 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
         const textarea=summary.querySelector('[data-markdown]');textarea.focus();textarea.select();
         try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(textarea.value);else if(!document.execCommand('copy'))throw new Error('Copy unavailable');ui.notifications.info('Markdown summary copied.');}catch{ui.notifications.info('Summary selected. Press Ctrl+C to copy it.');}
       });fillSummary();
+    }
+    if(this.role==='player'&&state.awards?.length){
+      const notice=document.createElement('section');
+      notice.innerHTML=`<h3>DM awards</h3><ul>${state.awards.map(row=>`<li>${escapeHTML(row.join(' '))}</li>`).join('')}</ul><p>Applied by your DM when they validate the distribution.</p>`;
+      screens.get('progression').prepend(notice);
     }
     const labels={progression:'XP / TP',training:'Season training',downtime:'Downtime',logbook:'Logbook',summary:'Summary'};
     for(const id of ['progression','training','downtime','logbook','summary'].filter(id=>screens.has(id))) {

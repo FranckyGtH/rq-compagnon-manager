@@ -1,3 +1,5 @@
+import { awardText } from './awards.mjs';
+
 export const seasons=['Sea','Fire','Earth','Dark','Storm','Sacred Time'];
 export const trainingStats={strength:'STR',constitution:'CON',dexterity:'DEX',power:'POW',charisma:'CHA'};
 export function defaultTraining(snapshot) {return {initialDex:null,speciesMaximum:String(snapshot?.species??'').trim().toLowerCase()==='human'?21:null};}
@@ -53,7 +55,7 @@ export function seasonalCharacteristicChanges(draft,snapshot) {
 }
 // The report covers characteristic operations since the preceding distribution.
 // In applied mode it also includes operations performed after that distribution.
-export function managerProgressionMarkdown(draft,snapshot,store,applied=false,downtime=null,reviewedStats=null) {
+export function managerProgressionMarkdown(draft,snapshot,store,applied=false,downtime=null,reviewedStats=null,publishedAwards=[],title='') {
   const history=store?.history??[],tx=history.at(-1);
   if(applied&&!tx)return '';
   const boundary=(applied?history.at(-2):tx)?.completedAt??'';
@@ -64,9 +66,10 @@ export function managerProgressionMarkdown(draft,snapshot,store,applied=false,do
   if(!applied)changes.push(...(reviewedStats??seasonalCharacteristicChanges(draft,snapshot)));
   const reportDraft=applied?{...tx.plan.draft,downtime:{...tx.plan.draft.downtime,activities:tx.plan.downtimeChanges?.after??tx.plan.draft.downtime?.activities??[]}}:draft;
   const conversions=(downtime?.activities??[]).flatMap(activity=>activity.history.filter(event=>event.kind==='trainingConversion'&&(!boundary||event.at>boundary)).map(event=>({...event,title:activity.title,status:activity.status}))).sort((a,b)=>a.at.localeCompare(b.at));
-  return progressionMarkdown(reportDraft,snapshot,changes,conversions);
+  const rewards=applied?(tx.plan.rewards??[]).map(awardText):store?.active?.plan?.rewards?.map(awardText)??publishedAwards;
+  return progressionMarkdown(reportDraft,snapshot,changes,conversions,rewards,title);
 }
-export function progressionMarkdown(draft,snapshot,characteristicChanges=null,conversions=[]) {
+export function progressionMarkdown(draft,snapshot,characteristicChanges=null,conversions=[],rewards=[],title='') {
   const entries=draft.entries??[],names=entry=>{
     const row=snapshot.rows.find(row=>row.id===entry.itemId);
     const kind={form:'Form',power:'Power',element:'Element',condition:'Condition',technique:'Technique'}[row?.category];
@@ -74,6 +77,7 @@ export function progressionMarkdown(draft,snapshot,characteristicChanges=null,co
     return name.replace(/([\\`*_\[\]])/g,'\\$1').replace(/[\r\n]/g,' ');
   };
   const xp=entries.filter(entry=>entry.xp),tp=entries.filter(entry=>entry.tp),lines=[];
+  if(title)lines.push('## '+title.replace(/[\r\n]/g,' ').replace(/([\\`*_\[\]<>#])/g,'\\$1'),'');
   if(xp.length) {
     const tick=xp.filter(entry=>entry.start.tick),noTick=xp.filter(entry=>!entry.start.tick);
     lines.push(`- ${xp.reduce((sum,entry)=>sum+entry.xp,0)} XPs: ${tick.length?`(Tick): ${tick.map(names).join(', ')}.`:''}${noTick.length?`${tick.length?' ':''}XPs (without Tick): ${noTick.map(names).join(', ')}.`:''}`);
@@ -81,6 +85,7 @@ export function progressionMarkdown(draft,snapshot,characteristicChanges=null,co
   if(tp.length)lines.push(`- ${tp.reduce((sum,entry)=>sum+entry.tp,0)} TPs: ${tp.map(names).join(', ')}.`);
   for(const reward of draft.seasons??[])lines.push(`- End of ${reward.season}${reward.season==='Sacred Time'?'':' Season'} Training: ${reward.choice==='tp'?'2 TPs':reward.choice==='stat'?`1 Stat Tick (${trainingStats[reward.stat]})`:'2 TPs or 1 Stat Tick (pending)'}.`);
   lines.push(...characteristicMarkdown(characteristicChanges??seasonalCharacteristicChanges(draft,snapshot)));
+  for(const reward of rewards)lines.push(`- Award: ${reward.replace(/([\\`*_\[\]])/g,'\\$1').replace(/[\r\n]/g,' ')}.`);
   for(const conversion of conversions)lines.push(`- Training: ${conversion.dp} DPs → ${conversion.tp} TPs${conversion.skill?` (applied to ${conversion.skill.name.replace(/([\\`*_\[\]])/g,'\\$1').replace(/[\r\n]/g,' ')})`:''}: ${conversion.title.replace(/([\\`*_\[\]])/g,'\\$1').replace(/[\r\n]/g,' ')} [${{open:'In progress',complete:'Completed',failed:'Failed',cancelled:'Cancelled'}[conversion.status]}].`);
   for(const activity of draft.downtime?.requests??[]) {
     const status=draft.downtime.activities?.find(item=>item.id===activity.id)?.status??'open';

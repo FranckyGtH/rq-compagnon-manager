@@ -4,7 +4,7 @@ import { requireGM } from './gm-application.mjs';
 import { transactionStore } from './apply-progression.mjs';
 import { readPlayerActor } from './player-rules.mjs';
 import { readReadableDistribution } from './readable-notes.mjs';
-import { characteristicOptions, defaultTraining } from './season-training.mjs';
+import { characteristicOptions, defaultTraining, trainingStats } from './season-training.mjs';
 import { checkNativeNotesSideEffects } from './distribution.mjs';
 import { saveDMDossier } from './dm-compendium.mjs';
 import { dmDossiers } from './manager-state.mjs';
@@ -26,7 +26,7 @@ export function characteristicRows(snapshot,training,rule) {
     return {key,label,value:current?.value,ticks:current?.ticks??0,checked:current?.checked===true,maximum:option?.maximum??training.speciesMaximum,cost,reason,eligible:!reason&&current.ticks>=cost};
   });
 }
-export function characteristicPlan(actor,{mode,forced={},rule},user=game.user) {
+export function characteristicPlan(actor,{mode,forced={},awarded={},rule},user=game.user) {
   requireGM(user);
   if(actor?.type!=='character'||actor.isToken||actor.isEmbedded||actor.inCompendium)throw new Error('Select a world character.');
   const store=transactionStore(actor);
@@ -35,12 +35,14 @@ export function characteristicPlan(actor,{mode,forced={},rule},user=game.user) {
   if(dmDossiers.get(actor.uuid)?.data.downtimePending)throw new Error('Recover downtime publication in Maintenance first.');
   if(dmDossiers.get(actor.uuid)?.data.characteristicPending)throw new Error('Recover the interrupted characteristic update in Maintenance first.');
   const snapshot=readPlayerActor(actor,user,'gm'),saved=readReadableDistribution(actor.system.background.biography,snapshot);
-  if(saved.draft.seasons?.some(reward=>reward.choice==='stat'))throw new Error('Apply or remove the saved seasonal stat tick requests before changing characteristic counters or values.');
-  if(!['force','increase','collect'].includes(mode)||rule!=='table21')throw new Error('Invalid characteristic operation.');
+  if((mode!=='award'||!snapshot.privateManager)&&saved.draft.seasons?.some(reward=>reward.choice==='stat'))throw new Error('Apply or remove the saved seasonal stat tick requests before changing characteristic counters or values.');
+  if(!['force','increase','collect','award'].includes(mode)||rule!=='table21')throw new Error('Invalid characteristic operation.');
+  if(mode==='award'&&snapshot.privateManager&&actor.flags.world.companionManager.active)throw new Error('Recover the interrupted Manager operation before awarding ticks.');
   if(mode==='increase'&&!rule)throw new Error('Choose the tick cost rule.');
   const training=saved.draft.training??defaultTraining(snapshot);
   const rows=characteristicRows(snapshot,training,rule),changes=[];
   for(const key of Object.keys(forced))if(!allCharacteristics[key])throw new Error('Unknown characteristic counter.');
+  for(const key of Object.keys(awarded))if(!Object.hasOwn(trainingStats,key))throw new Error('This characteristic cannot receive reward ticks.');
   for(const row of rows) {
     const before=snapshot.characteristics[row.key];
     if(!before||!Number.isSafeInteger(before.value)||!Number.isSafeInteger(before.ticks)||before.ticks<0)throw new Error(`${row.label}: invalid characteristic data.`);
@@ -51,12 +53,16 @@ export function characteristicPlan(actor,{mode,forced={},rule},user=game.user) {
       const ticks=forced[row.key];
       if(!Number.isSafeInteger(ticks)||ticks<0||ticks>1000000)throw new Error(`${row.label}: enter a whole tick count from 0 to 1000000.`);
       if(ticks!==before.ticks||store.statTicks?.[row.key]===undefined)changes.push({key:row.key,label:row.label,before,after:{value:before.value,ticks,checked:before.checked},spent:0});
+    } else if(mode==='award'&&Object.hasOwn(awarded,row.key)) {
+      const count=awarded[row.key];
+      if(!Number.isSafeInteger(count)||count<=0||before.ticks+count>1000000)throw new Error(`${row.label}: enter a positive whole number that keeps the total at or below 1000000 ticks.`);
+      changes.push({key:row.key,label:row.label,before,after:{...before,ticks:before.ticks+count},spent:0});
     } else if(mode==='increase'&&row.eligible) {
       const ticks=before.ticks-row.cost;
       changes.push({key:row.key,label:row.label,before,after:{value:before.value+1,ticks,checked:before.checked},spent:row.cost});
     }
   }
-  if(!changes.length)throw new Error(mode==='collect'?'No characteristic Experience toggle is checked.':mode==='increase'?'No characteristic has enough ticks below its maximum.':'No tick counter changes entered.');
+  if(!changes.length)throw new Error(mode==='collect'?'No characteristic Experience toggle is checked.':mode==='increase'?'No characteristic has enough ticks below its maximum.':mode==='award'?'Enter at least one tick to award.':'No tick counter changes entered.');
   return {mode,rule,changes,training,notes:saved.fingerprint,baseline:snapshot.characteristics};
 }
 export async function applyCharacteristics(actor,options,user=game.user,expected=null) {
@@ -70,7 +76,7 @@ export async function applyCharacteristics(actor,options,user=game.user,expected
     const store=transactionStore(actor),patch={};store.statTicks??={};store.characteristicRule=plan.rule;
     for(const change of plan.changes) {
       store.statTicks[change.key]=change.after.ticks;
-      patch[`system.characteristics.${change.key}.hasExperience`]=change.after.checked;
+      if(plan.mode!=='award')patch[`system.characteristics.${change.key}.hasExperience`]=change.after.checked;
       if(change.after.value!==change.before.value)patch[`system.characteristics.${change.key}.value`]=change.after.value;
     }
     store.characteristicHistory=[...(store.characteristicHistory??[]),{at:new Date().toISOString(),dm:user.id,mode:plan.mode,rule:plan.rule,changes:plan.changes}].slice(-20);
@@ -102,10 +108,12 @@ export async function resumeCharacteristics(actor) {
   for(const change of pending.plan.changes) {
     const now=current.characteristics[change.key];
     if(![change.before.value,change.after.value].includes(now.value)||![change.before.checked,change.after.checked].includes(now.checked)||![change.before.ticks,change.after.ticks].includes(now.ticks))throw new Error('A characteristic changed outside the recorded update. Inspect the dossier.');
-    patch[`system.characteristics.${change.key}.value`]=change.after.value;patch[`system.characteristics.${change.key}.hasExperience`]=change.after.checked;
+    if(pending.plan.mode!=='award'){
+      patch[`system.characteristics.${change.key}.value`]=change.after.value;patch[`system.characteristics.${change.key}.hasExperience`]=change.after.checked;
+    }
   }
   checkNativeNotesSideEffects(actor);
-  if(!await actor.update(patch))throw new Error('Native characteristic recovery failed.');
+  if(Object.keys(patch).length&&!await actor.update(patch))throw new Error('Native characteristic recovery failed.');
   await saveDMDossier(actor,{progression:pending.store,characteristicPending:null});
   await actor.update({'flags.world.companionManager.active':false});await saveCharacterReference(actor,'Recovered characteristic update');
 }

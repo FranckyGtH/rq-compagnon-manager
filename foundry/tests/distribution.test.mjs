@@ -278,7 +278,7 @@ test('characteristic reports use seasonal totals and isolate successive distribu
 const require = createRequire(process.env.RQ_TEST_NODE_PACKAGE ?? import.meta.url);
 const { chromium } = require('playwright');
 const source = name => readFileSync(new URL(`../koronil-progression/scripts/${name}`, import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'');
-const combined = source('core.mjs') + '\nconst esc = escapeHTML;\n' + source('application.mjs') + '\n' + source('distribution.mjs') + '\n' + source('distribution-application.mjs') + '\n' + source('season-training.mjs') + '\n' + source('manager-state.mjs') + '\n' + source('downtime-rules.mjs') + '\n' + source('downtime-application.mjs') + '\n' + source('player-rules.mjs') + '\n' + source('readable-notes.mjs') + '\n' + source('player-application.mjs') + '\n' + source('gm-application.mjs') + '\n' + source('apply-progression.mjs') + '\n' + source('characteristics.mjs') + '\n' + source('dm-compendium.mjs') + '\n' + source('downtime-dm.mjs') + '\n' + source('dm-synchronization.mjs') + '\n' + source('actor-reference.mjs') + '\n' + source('reference-application.mjs') + '\n' + source('team-rounds.mjs') + '\n' + source('team-application.mjs') + '\n' + source('player-log.mjs') + '\n' + source('dm-player-log.mjs');
+const combined = source('core.mjs') + '\nconst esc = escapeHTML;\n' + source('application.mjs') + '\n' + source('distribution.mjs') + '\n' + source('distribution-application.mjs') + '\n' + source('awards.mjs') + '\n' + source('season-training.mjs') + '\n' + source('manager-state.mjs') + '\n' + source('downtime-rules.mjs') + '\n' + source('downtime-application.mjs') + '\n' + source('player-rules.mjs') + '\n' + source('readable-notes.mjs') + '\n' + source('player-application.mjs') + '\n' + source('gm-application.mjs') + '\n' + source('apply-progression.mjs') + '\n' + source('characteristics.mjs') + '\n' + source('dm-compendium.mjs') + '\n' + source('downtime-dm.mjs') + '\n' + source('dm-synchronization.mjs') + '\n' + source('actor-reference.mjs') + '\n' + source('reference-application.mjs') + '\n' + source('team-rounds.mjs') + '\n' + source('team-application.mjs') + '\n' + source('player-log.mjs') + '\n' + source('dm-player-log.mjs');
 let browser;
 before(async () => { browser = await chromium.launch({headless:true,...(process.env.RQ_TEST_BROWSER_CHANNEL?{channel:process.env.RQ_TEST_BROWSER_CHANNEL}:{})}); });
 after(async () => { await browser?.close(); });
@@ -350,7 +350,7 @@ test('Rounds are the DM landing screen; character Summary keeps its administrati
   await page.evaluate(()=>{app.element.className='koronil-progression kp-player-v04';app.element.style.cssText='height:950px;width:1000px;padding:16px;box-sizing:border-box';});
   assert.equal(await page.locator('[data-manager-mode=rounds]').getAttribute('aria-pressed'),'true');
   await page.locator('[data-manager-mode=character]').click();
-  assert.deepEqual(await page.locator('[data-screen-tab]').evaluateAll(tabs=>tabs.map(tab=>tab.textContent)),['Summary','Characteristics','XP / TP','Season training','Downtime']);assert.equal(await page.locator('[data-screen=summary]').isVisible(),true);assert.equal(await page.locator('[data-save]').isDisabled(),true);
+  assert.deepEqual(await page.locator('[data-screen-tab]').evaluateAll(tabs=>tabs.map(tab=>tab.textContent)),['Summary','Characteristics','XP / TP','Season training','Awards','Downtime']);assert.equal(await page.locator('[data-screen=summary]').isVisible(),true);assert.equal(await page.locator('[data-save]').isDisabled(),true);
   assert.deepEqual(await page.locator('[data-manager-mode]').allTextContents(),['Distribution Rounds','Teams','Character','Maintenance']);
   assert.equal(await page.locator('[data-screen=summary] .kp-manager-admin').count(),0);
   await page.locator('[data-manager-mode=maintenance]').click();
@@ -491,6 +491,85 @@ test('private progression cleanup failure resumes without duplicated XP or seaso
     let failed=false;try{await api.applyProgression(actor);}catch{failed=true;}const gained=actor.items[0].system.gainedChance;
     await api.applyProgression(actor);return {failed,gained,final:actor.items[0].system.gainedChance,history:api.transactionStore(actor).history.length,active:actor.flags.world.companionManager.active};
   });assert.deepEqual(result,{failed:true,gained:50,final:50,history:1,active:false});
+},true));
+test('DM awards are published for the PC and applied once with a team distribution',async()=>fixture(async page=>{
+  await setupCharacteristicActor(page);await setupDMPack(page);
+  await page.evaluate(async()=>{
+    await api.initializeDMPack();await api.migrateDMDossier(actor);
+    actor.system.background.reputation=12;
+    await api.applyCharacteristics(actor,{mode:'force',forced:{power:2},rule:'table21'});
+    await api.saveManagerTeam({name:'Pavis',actorUuids:[actor.uuid]});
+    globalThis.app=new api.GMProgressionApplication({actorId:'a'});app.managerMode='character';await app.render();
+  });
+  const control=page.locator('[data-character-team]');
+  await control.selectOption({label:'Pavis'});
+  await page.evaluate(async()=>{
+    const snapshot=api.readPlayerActor(actor,game.user,'gm');
+    const before=api.readReadableDistribution(actor.system.background.biography,snapshot);
+    await api.saveReadableDistribution(actor,game.user,'gm',before.draft,before.fingerprint,{ticks:{power:1}});
+    globalThis.notesBeforeDraft=actor.system.background.biography;
+  });
+  await page.locator('[data-manager-mode=rounds]').click();
+  await page.locator('[name=roundName]').fill('Pavis reward');
+  await page.locator('[data-save-round-draft]').click();
+  await page.getByRole('button',{name:/Pavis reward.*Draft/}).waitFor();
+  assert.equal(await page.evaluate(()=>actor.system.background.biography===notesBeforeDraft),true);
+  await page.getByRole('button',{name:'Preview distribution'}).click();
+  assert.match(await page.locator('[data-round-preview]').innerText(),/POW \+1 tick.*Ready/);
+  await page.evaluate(async()=>{
+    app.element.remove();globalThis.app=new api.GMProgressionApplication({actorId:'a'});await app.render();
+  });
+  assert.equal(await page.locator('[name=roundName]').inputValue(),'Pavis reward');
+  await page.locator('[data-manager-mode=character]').click();
+  await page.locator('[data-screen-tab=awards]').click();
+  await page.locator('[data-award-stat=power]').fill('3');
+  await page.locator('[data-award-reputation]').fill('-2');
+  await page.locator('[data-add-award-bonus]').click();
+  await page.locator('[data-award-bonuses] select').selectOption('scan');
+  await page.locator('[data-award-bonuses] input').fill('5');
+  await page.locator('[data-save-awards-to-draft]').click();
+  await page.waitForFunction(()=>app.roundDraft?.awards?.[actor.uuid]?.bonuses.length===1);
+  assert.equal(await page.evaluate(()=>actor.system.background.biography===notesBeforeDraft),true);
+  await page.locator('[data-manager-mode=rounds]').click();
+  await page.locator('[name=roundName]').fill('Pavis reward');
+  await page.getByRole('button',{name:'Preview distribution'}).click();
+  assert.match(await page.locator('[data-round-preview]').innerText(),/POW \+3 ticks.*Scan \+5%.*Reputation -2%/);
+  await page.locator('[data-round-publish]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-round-tracking]')?.textContent.includes('Request saved'));
+  assert.equal(await page.locator('[data-open-round-draft]').count(),0);
+  await page.locator('[data-open-round-actor]').click();
+  await page.locator('[data-markdown]').waitFor({state:'visible'});
+  const pendingSummary=await page.locator('[data-markdown]').inputValue();
+  assert.match(pendingSummary,/^## Pavis reward\n\n/);
+  assert.match(pendingSummary,/^- Award: Scan \+5%\.$/m);
+  assert.match(pendingSummary,/^- Award: Reputation -2%\.$/m);
+  const result=await page.evaluate(async()=>{
+    game.user={id:'pc',isGM:false};
+    const pc=api.readReadableDistribution(actor.system.background.biography,api.readPlayerActor(actor,game.user,'player'));
+    await api.saveReadableDistribution(actor,game.user,'player',pc.draft,pc.fingerprint);
+    const before={rep:actor.system.background.reputation,scan:actor.items[0].system.gainedChance};
+    game.user={id:'gm',isGM:true};
+    const update=actor.update.bind(actor);
+    actor.update=async patch=>{
+      const result=await update(patch);
+      if(Object.hasOwn(patch,'system.background.reputation'))throw new Error('Interrupted after reputation update');
+      return result;
+    };
+    try {await api.applyProgression(actor);throw new Error('Expected interrupted application');}
+    catch(error){if(error.message!=='Interrupted after reputation update')throw error;}
+    actor.update=update;
+    const tx=await api.applyProgression(actor);
+    return {before,pc:pc.awards,ticks:api.transactionStore(actor).statTicks.power,toggle:actor.system.characteristics.power.hasExperience,rep:actor.system.background.reputation,scan:actor.items[0].system.gainedChance,balances:tx.plan.balances.used,remaining:api.readReadableDistribution(actor.system.background.biography,api.readPlayerActor(actor,game.user,'gm')).awards??[]};
+  });
+  assert.deepEqual(result,{before:{rep:12,scan:48},pc:[['POW','+3 ticks'],['Scan','+5%'],['Reputation','-2%']],ticks:5,toggle:true,rep:10,scan:53,balances:{xp:0,tp:0,dp:0},remaining:[]});
+  await page.evaluate(()=>app.refresh());
+  assert.equal(await page.locator('[data-summary-source]').inputValue(),'applied');
+  const appliedSummary=await page.locator('[data-markdown]').inputValue();
+  assert.match(appliedSummary,/^## Pavis reward\n\n/);
+  assert.match(appliedSummary,/^- Award: Scan \+5%\.$/m);
+  assert.match(appliedSummary,/^- Award: Reputation -2%\.$/m);
+  await page.locator('[data-summary-source]').selectOption('pending');
+  assert.doesNotMatch(await page.locator('[data-markdown]').inputValue(),/Award: (Scan|Reputation)/);
 },true));
 test('private characteristic collection recovers native toggle clearing without duplicating the pending tick',async()=>fixture(async page=>{
   await setupCharacteristicActor(page);await setupDMPack(page);
