@@ -8,6 +8,8 @@
 .koronil-progression.kp-player-v04 .kp-scrolling-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
 .koronil-progression.kp-player-v04 table { table-layout: fixed; border-collapse: separate; border-spacing: 0; margin: 0; }
 .koronil-progression.kp-player-v04 .kp-browser table { min-width: 780px; }
+.koronil-progression.kp-player-v04 .kp-browser.kp-player-browser table { min-width: 0; }
+.koronil-progression.kp-player-v04 .kp-browser [data-browser-allocate] { max-width: 100%; }
 .koronil-progression.kp-player-v04 .kp-allocations table { min-width: 950px; }
 .koronil-progression.kp-player-v04 thead, .koronil-progression.kp-player-v04 th { position: static !important; background: var(--color-cool-5, #262c32); color: white; }
 .koronil-progression.kp-player-v04 th, .koronil-progression.kp-player-v04 td { text-align: center; white-space: normal; overflow-wrap: anywhere; padding: 6px; }

@@ -1160,12 +1160,22 @@ test('English player interface filters categories, shows raw/full and allocates 
   assert.equal(await page.locator('[data-category]').inputValue(),'');
 },true));
 test('unavailable XP/TP checkboxes are disabled; old multi-point requests remain intact and cannot save',async()=>fixture(async page=>{
+  const css=['progression.css','distribution.css','player.css'].map(name=>readFileSync(new URL(`../koronil-progression/styles/${name}`,import.meta.url),'utf8')).join('\n');
+  await page.addStyleTag({content:css});
   await page.evaluate(async()=>{
     actor.items[1].system.canGetExperience=false;
     globalThis.app=new api.PlayerProgressionApplication({actorId:'a'});await app.render();
   });
   await assignBudgets(page);
-  await page.locator('[data-item=dance][data-browser-allocate=tp]').check();
+  await page.evaluate(()=>{app.element.className='koronil-progression kp-player-v04';app.element.style.cssText='width:620px;height:850px;';});
+  const training=page.locator('[data-item=dance][data-browser-allocate=tp]');
+  assert.equal(await training.evaluate(input=>{
+    const body=input.closest('.kp-scrolling-body').getBoundingClientRect();
+    const checkbox=input.getBoundingClientRect();
+    return checkbox.left>=body.left&&checkbox.right<=body.right;
+  }),true);
+  assert.equal(await page.locator('.kp-browser .kp-fixed-head col').count(),8);
+  await training.check();
   assert.equal(await page.locator('[data-entry=dance] [data-allocate=xp]').isDisabled(),true);
   assert.equal(await page.locator('[data-entry=dance] [data-allocate=tp]').isDisabled(),false);
   await page.locator('[data-item=spirit][data-browser-allocate=xp]').check();

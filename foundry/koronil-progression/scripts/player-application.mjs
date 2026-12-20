@@ -20,7 +20,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.actorId=actorId; this.states=new Map();
     this.filters={type:'skill',category:'',search:'',ticksOnly:false,sort:'category'};
   }
-  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.15`; }
+  get title() { return `RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.16`; }
   loadState(snapshot) {
     try {
       const loaded=readReadableDistribution(game.actors.get(snapshot.id).system?.background?.biography,snapshot);
@@ -60,9 +60,9 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
     this.tableObservers=[];
     const root=document.createElement('div'); root.className='kp-content';
     const helpGuide=this.role==='gm'?'tuto-mj.md':'tuto-pj.md';
-    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.15</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><div class="kp-intro-actions"><span class="kp-badge">Requests only</span><a class="kp-help-link" href="https://github.com/FranckyGtH/rq-compagnon-manager/blob/main/docs/${helpGuide}" target="_blank" rel="noopener noreferrer" aria-label="Help (opens in a new tab)">Help</a></div></div>
+    root.innerHTML=`<div class="kp-intro"><div><h1 class="kp-manager-title">RQ compagnon Manager ${this.role==='gm'?'DM':'PC'} · v0.18.16</h1><strong>Character Progression</strong><p>Prepare a request for your DM</p></div><div class="kp-intro-actions"><span class="kp-badge">Requests only</span><a class="kp-help-link" href="https://github.com/FranckyGtH/rq-compagnon-manager/blob/main/docs/${helpGuide}" target="_blank" rel="noopener noreferrer" aria-label="Help (opens in a new tab)">Help</a></div></div>
       <div class="kp-selection"><label>Character<select data-actor>${actors.map(actor=>`<option value="${esc(actor.id)}" ${actor.id===this.actorId?'selected':''}>${esc(actor.name)}</option>`).join('')||'<option>No accessible character</option>'}</select></label><button type="button" data-refresh>Refresh sheet</button></div>
-      <footer>v0.18.15 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
+      <footer>v0.18.16 · Only the DM assigns budgets. PC saves update request notes only.</footer>`;
     const discard=async()=>!root.querySelector('[data-request-form]')&&!this.states.get(this.actorId)?.dirty||await foundry.applications.api.DialogV2.confirm({window:{title:'Discard unsaved changes?'},content:'<p>Changes you have not saved, including open downtime forms, will be lost.</p>',yes:{label:'Discard changes'},no:{label:'Keep editing',default:true}})===true;
     root.querySelector('[data-actor]').addEventListener('change',async event=>{
       const select=event.target,target=select.value;
@@ -93,7 +93,7 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
       <div class="kp-filters"><label>Type<select data-type><option value="skill">Skills (${snapshot.counts.skill})</option><option value="passion">Passions (${snapshot.counts.passion})</option><option value="rune">Runes (${snapshot.counts.rune})</option></select></label>
       <label>Category<select data-category></select></label><label>Sort<select data-sort><option value="category">Category / name</option><option value="full-asc">Full value: low to high</option><option value="full-desc">Full value: high to low</option></select></label>
       <label>Search<input type="search" data-search placeholder="Name or category" value="${esc(this.filters.search)}"></label><label><input type="checkbox" data-ticks-only ${this.filters.ticksOnly?'checked':''}> Exp. Tick only</label></div>
-      <p data-count></p><div class="kp-table-wrap kp-browser"><table><thead><tr><th>Name</th><th>Category</th><th>Raw</th><th>Full</th><th>Exp. Tick</th><th>Learning Mode</th>${this.role==='gm'?'<th></th>':'<th>XP</th><th>TP</th>'}</tr></thead><tbody data-browser></tbody></table></div>
+      <p data-count></p><div class="kp-table-wrap kp-browser${this.role==='player'?' kp-player-browser':''}"><table><thead><tr><th>Name</th><th>Category</th><th>Raw</th><th>Full</th><th>Exp. Tick</th><th>Learning Mode</th>${this.role==='gm'?'<th></th>':'<th>XP</th><th>TP</th>'}</tr></thead><tbody data-browser></tbody></table></div>
       <p class="kp-help">New value shows the full value; hover for raw. Linked runes are selected together. Combat Styles include all their skills: allocate points to the style to synchronize full values and clear all member ticks. Use the Downtime screen to propose DP investments.</p>
       <div class="kp-selected-heading"><h3>Selected entries</h3><button type="button" data-clear-all>Clear all</button></div><div class="kp-table-wrap kp-allocations"><table><thead><tr><th>Name</th><th>Raw</th><th>Full</th><th>Exp. Tick</th><th>Learning Mode</th><th>XP</th><th>TP</th><th>New value</th><th>Direction</th><th></th></tr></thead><tbody data-entries></tbody></table></div>
       <p data-state aria-live="polite"></p><div class="kp-actions" data-save-actions><button type="button" data-save>${this.role==='gm'?'Save changes':'Save requests'}</button>${this.role==='gm'?'<button type="button" data-reload>Reload notes (discard draft)</button>':''}</div>`;
@@ -385,7 +385,10 @@ export class PlayerProgressionApplication extends foundry.applications.api.Appli
   fixedTableHeaders(panel) {
     for(const wrapper of panel.querySelectorAll('.kp-table-wrap')) {
       const table=wrapper.querySelector('table');
-      const widths=wrapper.classList.contains('kp-browser')?[25,17,8,8,10,17,15]:[19,7,7,9,13,5,5,10,15,10];
+      const browser=wrapper.classList.contains('kp-browser');
+      const widths=browser
+        ?this.role==='gm'?[25,17,8,8,10,17,15]:[25,18,8,8,10,19,6,6]
+        :[19,7,7,9,13,5,5,10,15,10];
       const colgroup=document.createElement('colgroup');
       widths.forEach(width=>{const col=document.createElement('col');col.style.width=`${width}%`;colgroup.append(col);});
       table.prepend(colgroup);

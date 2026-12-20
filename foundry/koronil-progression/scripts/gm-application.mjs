@@ -76,7 +76,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.screen='summary';
     this.awardDrafts=new Map();
   }
-  get title() { return 'RQ compagnon Manager DM · v0.18.15'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.16'; }
   loadState(snapshot) {
     requireGM();
     const active=transactionStore(game.actors.get(snapshot.id)).active;
@@ -121,7 +121,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.18.15 · Publish team rewards together; review and apply each character separately.';
+    root.querySelector('footer').textContent='v0.18.16 · Publish team rewards together; review and apply each character separately.';
     const selection=root.querySelector('.kp-selection');
     const filter=document.createElement('label');
     filter.innerHTML=`Team<select data-character-team><option value="">All characters</option>${(this.characterTeams??[]).map(team=>`<option value="${escapeHTML(team.id)}">${escapeHTML(team.name)}</option>`).join('')}</select>`;

@@ -1,6 +1,6 @@
 const moduleId='companion-manager';
-const engineVersion='0.18.15';
-const packageVersion='0.18.15';
+const engineVersion='0.18.16';
+const packageVersion='0.18.16';
 function supported() {
   return String(game.version)==='14.367'&&game.system?.id==='rqg'&&game.system.version==='6.1.1';
 }
