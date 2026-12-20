@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {englishSource} from './english-source.mjs';
 const base=dirname(fileURLToPath(import.meta.url));
 const source=name=>readFileSync(resolve(base,'koronil-progression/scripts',name),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'');
-const code=`// RQ compagnon Manager — PC — v0.18.16
+const code=`// RQ compagnon Manager — PC — v0.18.17
 // Paste into a Foundry Script macro. Only dedicated character notes are saved.
 return (async()=>{
 ${englishSource(source('core.mjs'))}
@@ -36,10 +36,10 @@ try {
     holder.app=new PlayerProgressionApplication({actorId});
   }
   await holder.app.render({force:true});holder.app.bringToFront();
-}catch(error){ui.notifications.error(error.message);console.error('RQ compagnon Manager PC v0.18.16',error);}
+}catch(error){ui.notifications.error(error.message);console.error('RQ compagnon Manager PC v0.18.17',error);}
 })();
 `;
 new(Object.getPrototypeOf(async function(){}).constructor)(code);
 mkdirSync(resolve(base,'../outputs'),{recursive:true});
-writeFileSync(resolve(base,'../outputs/RQ_Compagnon_Manager_PC_v0.18.16.js'),code,'utf8');
-console.log('PC macro v0.18.16 generated; syntax checked.');
+writeFileSync(resolve(base,'../outputs/RQ_Compagnon_Manager_PC_v0.18.17.js'),code,'utf8');
+console.log('PC macro v0.18.17 generated; syntax checked.');

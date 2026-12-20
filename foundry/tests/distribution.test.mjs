@@ -390,16 +390,16 @@ test('editing private notes survives generated-page refresh and no PC UI can rea
   assert.equal(await page.locator('[data-screen-tab=summary]').count(),0);
   const secret=await page.evaluate(()=>{game.user={id:'gm',isGM:true};return api.dmDossiers.get(actor.uuid).document.pages.find(page=>page.name==='Downtime — DM').text.content;});assert.match(secret,/SECRET consequence/);
 },true));
-test('DM Summary offers DEX funded by a seasonal tick and resumes after the native update without spending twice',async()=>fixture(async page=>{
+test('DM reviews combined award and seasonal ticks from Characteristics and resumes without spending twice',async()=>fixture(async page=>{
   await setupCharacteristicActor(page);await setupDMPack(page);
   await page.evaluate(async()=>{
-    actor.flags.world={companionManager:{schema:1,active:null,history:[],statTicks:{dexterity:1}}};
+    actor.flags.world={companionManager:{schema:1,active:null,history:[],statTicks:{dexterity:0}}};
     await api.initializeDMPack();await api.migrateDMDossier(actor);
     const snapshot=api.readPlayerActor(actor,game.user,'gm');
     const saved=api.readReadableDistribution(actor.system.background.biography,snapshot);
     const reward={id:'earth-dex',season:'Earth',choice:'pending',stat:null,start:null};
     const entry={itemId:'scan',name:'Scan',type:'skill',xp:1,tp:0,direction:'add',start:api.baseline(snapshot.rows.find(row=>row.id==='scan'))};
-    await api.saveReadableDistribution(actor,game.user,'gm',{...saved.draft,entries:[],amounts:{xp:1,tp:0,dp:0},training:{initialDex:15,speciesMaximum:21},seasons:[reward]},saved.fingerprint);
+    await api.saveReadableDistribution(actor,game.user,'gm',{...saved.draft,entries:[],amounts:{xp:1,tp:0,dp:0},training:{initialDex:15,speciesMaximum:21},seasons:[reward]},saved.fingerprint,{ticks:{dexterity:1}});
     game.user={id:'pc',isGM:false};
     const pc=api.readPlayerActor(actor,game.user,'player'),request=api.readReadableDistribution(actor.system.background.biography,pc);
     request.draft.entries=[entry];
@@ -423,11 +423,18 @@ test('DM Summary offers DEX funded by a seasonal tick and resumes after the nati
     foundry.applications.api.DialogV2={confirm:async()=>confirmResult};
     globalThis.app=new api.GMProgressionApplication({actorId:'a'});app.managerMode='character';await app.render();
   });
+  await page.locator('[data-screen-tab=characteristics]').click();
+  const dexterity=page.locator('[data-characteristic=dexterity]');
+  assert.equal(await dexterity.locator('[data-characteristic-ticks]').innerText(),'0');
+  assert.equal(await dexterity.locator('[data-characteristic-experience]').innerText(),'—');
+  assert.match(await dexterity.locator('[data-characteristic-pending]').innerText(),/\+1 Awards · \+1 Season training\s+2 ticks at validation · \+1 available/);
+  assert.equal(await page.locator('[data-apply-characteristics]').isEnabled(),false);
+  await page.getByRole('button',{name:'Review distribution in Summary'}).click();
   const choice=page.locator('[data-review-increase=dexterity]');
   assert.equal(await choice.isChecked(),false);
   await choice.check();
-  assert.match(await page.locator('.kp-validation').innerText(),/DEX · 1 → 0 ticks · 15 → 16/);
-  assert.match(await page.locator('[data-markdown]').inputValue(),/Tick DEX \(1 tick\) \+ 1.*\+1 DEX \(0 ticks\)/);
+  assert.match(await page.locator('.kp-validation').innerText(),/DEX · 0 → 0 ticks \(\+2 from rewards\) · 15 → 16/);
+  assert.match(await page.locator('[data-markdown]').inputValue(),/Tick DEX \(0 ticks\) \+ 2.*\+1 DEX \(0 ticks\)/);
   await page.locator('[data-apply]').click();
   assert.equal(await page.evaluate(()=>actor.system.characteristics.dexterity.value),15);
   await page.evaluate(()=>{confirmResult=true;});
@@ -443,6 +450,9 @@ test('DM Summary offers DEX funded by a seasonal tick and resumes after the nati
   });
   assert.deepEqual({...applied,summary:undefined},{dex:16,ticks:0,scan:50,statWrites:1,amounts:{xp:0,tp:0,dp:0},summary:undefined});
   assert.match(applied.summary,/\+1 DEX \(0 ticks\)/);
+  await page.locator('[data-screen-tab=characteristics]').click();
+  assert.equal(await dexterity.locator('[data-characteristic-pending]').innerText(),'—');
+  assert.equal(await dexterity.locator('[data-characteristic-experience]').innerText(),'—');
 },true));
 test('private counters never appear in PC snapshot or notes; seasonal ticks and wishes still complete a DM cycle',async()=>fixture(async page=>{
   await setupCharacteristicActor(page);await setupDMPack(page);

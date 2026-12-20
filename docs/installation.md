@@ -1,14 +1,14 @@
-# Tester RQ compagnon Manager 0.18.16
+# Tester RQ compagnon Manager 0.18.17
 
-Configuration : Foundry VTT 14 Stable Build 367 et RuneQuest Glorantha 6.1.1. Le paquet conserve l’identifiant companion-manager. Tester dans une copie du monde. Les deux managers passent en v0.18.16.
+Configuration : Foundry VTT 14 Stable Build 367 et RuneQuest Glorantha 6.1.1. Le paquet conserve l’identifiant companion-manager. Tester dans une copie du monde. Les deux managers passent en v0.18.17.
 
 ## Installation sur The Forge
 
-1. Utiliser le ZIP RQ_Compagnon_Manager_Module_v0.18.16.zip. Dans The Forge, ouvrir **My Foundry → Summon Import Wizard** et importer ce paquet personnalisé.
-2. Si l’assistant propose d’installer les paquets reconnus depuis le Bazaar, désactiver l’option pour cet import. Vérifier la version 0.18.16 dans **Analyze** avant de terminer.
+1. Utiliser le ZIP RQ_Compagnon_Manager_Module_v0.18.17.zip. Dans The Forge, ouvrir **My Foundry → Summon Import Wizard** et importer ce paquet personnalisé.
+2. Si l’assistant propose d’installer les paquets reconnus depuis le Bazaar, désactiver l’option pour cet import. Vérifier la version 0.18.17 dans **Analyze** avant de terminer.
 3. Redémarrer le serveur, ouvrir le monde de test comme MJ et vérifier que le module est actif dans **Manage Modules**. Utiliser la macro existante **RQ compagnon Manager DM (Module)**. Les macros autonomes ne sont pas modifiées par l’installation.
 
-Pour essayer les macros, copier les deux fichiers DM et PC v0.18.16 dans leurs macros **Script** respectives. Choisir l’une des deux méthodes pour l’essai. Le module retire automatiquement l’accès d’un compte qui perd la propriété de la fiche si un MJ est connecté. En mode macros seules, republier les droits depuis Maintenance quand les propriétaires changent.
+Pour essayer les macros, copier les deux fichiers DM et PC v0.18.17 dans leurs macros **Script** respectives. Choisir l’une des deux méthodes pour l’essai. Le module retire automatiquement l’accès d’un compte qui perd la propriété de la fiche si un MJ est connecté. En mode macros seules, republier les droits depuis Maintenance quand les propriétaires changent.
 
 ## Cycle à tester
 

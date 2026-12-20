@@ -76,7 +76,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     this.screen='summary';
     this.awardDrafts=new Map();
   }
-  get title() { return 'RQ compagnon Manager DM · v0.18.16'; }
+  get title() { return 'RQ compagnon Manager DM · v0.18.17'; }
   loadState(snapshot) {
     requireGM();
     const active=transactionStore(game.actors.get(snapshot.id)).active;
@@ -121,7 +121,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     root.querySelector('.kp-manager-title').textContent=this.title;
     root.querySelector('.kp-intro p').textContent='Review player requests or prepare a distribution';
     root.querySelector('.kp-badge').textContent='GM · Preparation';
-    root.querySelector('footer').textContent='v0.18.16 · Publish team rewards together; review and apply each character separately.';
+    root.querySelector('footer').textContent='v0.18.17 · Publish team rewards together; review and apply each character separately.';
     const selection=root.querySelector('.kp-selection');
     const filter=document.createElement('label');
     filter.innerHTML=`Team<select data-character-team><option value="">All characters</option>${(this.characterTeams??[]).map(team=>`<option value="${escapeHTML(team.id)}">${escapeHTML(team.name)}</option>`).join('')}</select>`;
@@ -203,8 +203,11 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
         });
         const seasons=(draft.seasons??[]).map(reward=>`<li>${esc(reward.season)} · ${esc(reward.choice==='tp'?'2 TP':reward.choice==='stat'?'1 tick → '+trainingStats[reward.stat]:'Choice pending')}</li>`);
         const awards=(plan?.rewards??[]).map(reward=>`<li>${esc(awardText(reward))}${reward.name==='Reputation'?` · ${plan.reputationChange.before??0}% → ${plan.reputationChange.after}%`:''}</li>`);
-        const ticks=(plan?.statChanges??[]).map(change=>`<li>${esc(trainingStats[change.key]??change.key)} · ${change.before.ticks} → ${change.after.ticks} ticks${change.spent?` · ${change.before.value} → ${change.after.value} (+1, spends ${change.spent})`:''}</li>`);
-        const statChoices=!pending&&!error&&plan?.statOptions.length?`<fieldset><legend>Spend characteristic ticks</legend><p>Choose any increases to apply after XP/TP. Available ticks include this distribution’s seasonal rewards. Derived skill modifiers may change.</p>${plan.statOptions.map(row=>`<label class="kp-stat-choice"><input type="checkbox" data-review-increase="${row.key}" ${increase.includes(row.key)?'checked':''}> ${row.label} ${row.value} → ${row.value+1} · ${row.cost} of ${row.ticks} ticks</label>`).join('')}</fieldset>`:'';
+        const ticks=(plan?.statChanges??[]).map(change=>{
+          const earned=change.after.ticks-change.before.ticks+change.spent;
+          return `<li>${esc(trainingStats[change.key]??change.key)} · ${change.before.ticks} → ${change.after.ticks} ticks${earned>0?` (+${earned} from rewards)`:''}${change.spent?` · ${change.before.value} → ${change.after.value} (+1, spends ${change.spent})`:''}</li>`;
+        });
+        const statChoices=!pending&&!error&&plan?.statOptions.length?`<fieldset><legend>Spend characteristic ticks</legend><p>Available ticks include the saved balance, DM tick awards and seasonal stat ticks from this distribution. Choose any increases to apply with the distribution. Derived skill modifiers may change.</p>${plan.statOptions.map(row=>`<label class="kp-stat-choice"><input type="checkbox" data-review-increase="${row.key}" ${increase.includes(row.key)?'checked':''}> ${row.label} ${row.value} → ${row.value+1} · ${row.cost} of ${row.ticks} ticks</label>`).join('')}</fieldset>`:'';
         const downtime=(draft.downtime?.requests??[]).map(request=>{
           const activity=plan?.downtimeChanges?.after.find(row=>row.id===request.id),status=activity?.status??draft.downtime.activities.find(row=>row.id===request.id)?.status??'open';
           return `<li><strong>${esc(request.title)}</strong> · ${request.dp} DP · ${esc(downtimeStatuses[status])}${request.trainingSkill?' · Training: '+esc(request.trainingSkill.name):''}<br>${esc(request.description)}</li>`;
@@ -533,12 +536,39 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
     const render=()=>{
       const entered=new Map([...screen.querySelectorAll('[data-force-ticks]')].map(input=>[input.dataset.forceTicks,input.value]));
       const fresh=readPlayerActor(actor,game.user,'gm'),rows=characteristicRows(fresh,state.draft.training,rule);
+      const dossier=dmDossiers.get(actor.uuid)?.data;
+      const pendingTicks=new Map();
+      let review=null,seasonalRequests=false;
+      if(dossier&&!dossier.progression.active){
+        try {
+          const saved=readReadableDistribution(actor.system.background.biography,fresh);
+          const seasonal=saved.draft.seasons?.filter(reward=>reward.choice==='stat')??[];
+          seasonalRequests=seasonal.length>0;
+          if(saved.origin==='GM declaration'){
+            for(const row of rows){
+              const awards=dossier.synchronization?.awards?.ticks?.[row.key]??0;
+              const seasons=seasonal.filter(reward=>reward.stat===row.key).length;
+              if(awards||seasons)pendingTicks.set(row.key,{awards,seasons});
+            }
+            if(pendingTicks.size&&!state.dirty&&!this.downtimeEditor?.dirty)review=progressionPlan(actor);
+          }
+        }catch{/* Summary shows the validation error for this distribution. */}
+      }
+      const pendingCell=row=>{
+        const pending=pendingTicks.get(row.key);
+        if(!pending)return '—';
+        const sources=[pending.awards?`+${escapeHTML(pending.awards)} Awards`:'',pending.seasons?`+${pending.seasons} Season training`:''].filter(Boolean).join(' · ');
+        const change=review?.statChanges.find(change=>change.key===row.key);
+        const eligible=review?.statOptions.find(option=>option.key===row.key);
+        return sources+(change?`<br>${change.after.ticks} ticks at validation${eligible?' · +1 available':''}`:'');
+      };
       screen.querySelector('[data-characteristic-body]').innerHTML=`<h3>Characteristics</h3><div class="kp-actions"><button type="button" data-collect-characteristic-ticks ${rows.some(row=>row.checked)?'':'disabled'}>Collect Experience ticks</button></div><p>DM only. Each application increases eligible characteristics by one point and spends the displayed ticks. Repeat after reviewing the new costs to increase them again.</p>
-        <p>Experience toggles represent newly earned ticks. Collect checked toggles to add one tick each and clear them. Accumulated ticks, forced counts and seasonal rewards do not create Experience toggles.</p>
+        <p>Collect Experience ticks adds one tick per checked Foundry toggle. Awards and seasonal stat ticks are credited when you apply the distribution in Summary. You can spend them there during the same validation.</p>
+        ${pendingTicks.size?'<button type="button" data-review-characteristic-ticks>Review distribution in Summary</button>':''}
         <p>Tick cost (+1): current value ≤9: 1 · 10–15: 2 · 16–17: 3 · 18–19: 4 · 20: 5.</p>
         <p class="kp-help">This table applies to a species maximum of 21. Save the settings above before updating characteristics. INT and SIZ are displayed for reference and cannot be increased by training.</p>
-        <div class="kp-characteristics-table"><table><thead><tr><th>Characteristic</th><th>Current</th><th>Maximum</th><th>Ticks</th><th>Experience</th><th>Force ticks</th><th>Cost +1</th><th>After application</th></tr></thead><tbody>${rows.map(row=>`<tr data-characteristic="${row.key}"><td>${row.label}</td><td>${row.value??'—'}</td><td>${row.maximum??'—'}${['intelligence','size'].includes(row.key)?' (no training)':''}</td><td>${row.ticks}</td><td data-characteristic-experience>${row.checked?'✓':'—'}</td><td><input type="number" min="0" max="1000000" step="1" data-force-ticks="${row.key}" placeholder="Unchanged" aria-label="Force ${row.label} ticks"></td><td>${row.cost??'—'}</td><td>${row.eligible?`${row.value+1} · ${row.ticks-row.cost} ticks left`:escapeHTML(row.reason||'Not enough ticks')}</td></tr>`).join('')}</tbody></table></div>
-        <div class="kp-actions"><button type="button" data-save-characteristic-ticks>Save forced ticks</button><button type="button" data-apply-characteristics ${rows.some(row=>row.eligible)?'':'disabled'}>Apply characteristic increases</button></div>
+        <div class="kp-characteristics-table"><table><thead><tr><th>Characteristic</th><th>Current</th><th>Maximum</th><th>Saved ticks</th><th>Foundry Experience</th><th>Pending reward ticks</th><th>Force ticks</th><th>Cost +1</th><th>With saved ticks</th></tr></thead><tbody>${rows.map(row=>`<tr data-characteristic="${row.key}"><td>${row.label}</td><td>${row.value??'—'}</td><td>${row.maximum??'—'}${['intelligence','size'].includes(row.key)?' (no training)':''}</td><td data-characteristic-ticks>${row.ticks}</td><td data-characteristic-experience>${row.checked?'✓':'—'}</td><td data-characteristic-pending>${pendingCell(row)}</td><td><input type="number" min="0" max="1000000" step="1" data-force-ticks="${row.key}" placeholder="Unchanged" aria-label="Force ${row.label} ticks"></td><td>${row.cost??'—'}</td><td>${row.eligible?`${row.value+1} · ${row.ticks-row.cost} ticks left`:escapeHTML(row.reason||'Not enough ticks')}</td></tr>`).join('')}</tbody></table></div>
+        <div class="kp-actions"><button type="button" data-save-characteristic-ticks>Save forced ticks</button><button type="button" data-apply-characteristics ${!seasonalRequests&&rows.some(row=>row.eligible)?'':'disabled'}>Apply characteristic increases</button></div>
         <p data-characteristic-status></p>`;
       for(const input of screen.querySelectorAll('[data-force-ticks]'))input.value=entered.get(input.dataset.forceTicks)??'';
       const run=async mode=>{
@@ -566,6 +596,7 @@ export class GMProgressionApplication extends PlayerProgressionApplication {
       screen.querySelector('[data-save-characteristic-ticks]').addEventListener('click',()=>run('force'));
       screen.querySelector('[data-collect-characteristic-ticks]').addEventListener('click',()=>run('collect'));
       screen.querySelector('[data-apply-characteristics]').addEventListener('click',()=>run('increase'));
+      screen.querySelector('[data-review-characteristic-ticks]')?.addEventListener('click',()=>nav.querySelector('[data-screen-tab=summary]').click());
     };
     for(const [selector,key]of [['[data-initial-dex]','initialDex'],['[data-species-maximum]','speciesMaximum']])screen.querySelector(selector).addEventListener('input',event=>{
       state.draft.training[key]=event.target.value===''?null:Number(event.target.value);state.dirty=true;

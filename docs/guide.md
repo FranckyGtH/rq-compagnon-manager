@@ -2,7 +2,7 @@
 
 ## Guide d’installation et d’utilisation
 
-Version 0.18.16 — à valider dans Foundry — Foundry VTT 14 Stable Build 367 — RuneQuest Glorantha 6.1.1
+Version 0.18.17 — à valider dans Foundry — Foundry VTT 14 Stable Build 367 — RuneQuest Glorantha 6.1.1
 
 RQ compagnon Manager accompagne la progression des personnages. Le MJ attribue les récompenses, le joueur prépare ses souhaits, puis le MJ vérifie et applique les changements. Ce guide décrit l’installation par macros ou par module, le cycle courant, le downtime et les outils de sauvegarde. L’interface de l’application est en anglais ; les noms des boutons sont repris tels qu’ils apparaissent à l’écran.
 
@@ -49,8 +49,8 @@ Choisir un seul mode de lancement pendant une répartition. Fermer les fenêtres
 ### Installation par macros
 
 1. Créer une macro de type Script appelée RQ compagnon Manager DM.
-2. Ouvrir RQ_Compagnon_Manager_DM_v0.18.16.js et copier tout son contenu dans le champ Command de la macro. Enregistrer.
-3. Créer une seconde macro Script appelée RQ compagnon Manager PC avec le contenu de RQ_Compagnon_Manager_PC_v0.18.16.js.
+2. Ouvrir RQ_Compagnon_Manager_DM_v0.18.17.js et copier tout son contenu dans le champ Command de la macro. Enregistrer.
+3. Créer une seconde macro Script appelée RQ compagnon Manager PC avec le contenu de RQ_Compagnon_Manager_PC_v0.18.17.js.
 4. Réserver la macro DM au MJ. Partager la macro PC avec les joueurs en lecture et exécution, sans leur donner le droit de modifier son code.
 5. Autoriser l’exécution des macros Script pour les rôles de joueurs concernés dans les permissions du monde Foundry, si nécessaire.
 6. Glisser chaque macro dans la barre de raccourcis. Ouvrir celle correspondant au rôle voulu.
@@ -59,7 +59,7 @@ Si ces macros existent déjà, remplacer leur contenu plutôt que créer des dou
 
 ### Installation du module local
 
-Le fichier RQ_Compagnon_Manager_Module_v0.18.16.zip contient un dossier **companion-manager** avec module.json, les applications et ce guide. Il ne contient aucune fiche de personnage ni donnée privée du MJ.
+Le fichier RQ_Compagnon_Manager_Module_v0.18.17.zip contient un dossier **companion-manager** avec module.json, les applications et ce guide. Il ne contient aucune fiche de personnage ni donnée privée du MJ.
 
 1. Arrêter le serveur Foundry avant de copier les fichiers.
 2. Décompresser le ZIP. Placer le dossier companion-manager dans le dossier **Data/modules** des données utilisateur du serveur Foundry. Utiliser le chemin réellement configuré sur ce serveur.
@@ -72,7 +72,7 @@ Le fichier RQ_Compagnon_Manager_Module_v0.18.16.zip contient un dossier **compan
 
 Les joueurs n’ont aucun fichier à installer sur leur ordinateur : ils se connectent au monde où le module est actif. Les anciennes macros autonomes sont conservées ; ranger leurs raccourcis pour éviter de lancer deux interfaces à la fois. Les deux macros du module se recréent au prochain chargement avec un MJ connecté si elles ont été supprimées.
 
-Pour tester la v0.18.16 sur The Forge, importer directement le ZIP avec **Summon Import Wizard**. Le lien du Bazaar continue de pointer vers la dernière version publique jusqu’à la publication de la v0.18.16.
+Pour tester la v0.18.17 sur The Forge, importer directement le ZIP avec **Summon Import Wizard**. Le lien du Bazaar continue de pointer vers la dernière version publique jusqu’à la publication de la v0.18.17.
 
 ### Première initialisation par le MJ
 
@@ -145,11 +145,11 @@ Le bouton de suppression de toutes les entrées demande confirmation. Il nettoie
 
 Dans **Season Training**, le MJ peut ajouter plusieurs récompenses de fin de saison. Le joueur choisit, pour chacune, **2 TP** ou **1 tick** sur une caractéristique éligible. Plusieurs récompenses s’accumulent. Les TP s’ajoutent au budget disponible ; les ticks sont enregistrés quand le MJ applique la progression.
 
-Un tick saisonnier alimente le compteur. Le MJ peut l’utiliser dès cette distribution sous **Spend characteristic ticks** dans **Character → Summary**. Chaque case cochée applique +1, au coût affiché. Les autres ticks continuent à s’accumuler. Les augmentations restent possibles séparément dans **Characteristics**.
+Les ticks d’**Awards** et les choix **Stat Tick** de **Season training** alimentent le compteur à la validation. Le MJ peut les dépenser dès cette distribution sous **Spend characteristic ticks** dans **Character → Summary**. Chaque case cochée applique +1, au coût affiché. Les ticks non dépensés restent dans le solde de **Characteristics**.
 
 ### Gestion des caractéristiques par le MJ
 
-**Characteristics** affiche la valeur courante, le maximum, les ticks accumulés et le coût du prochain point. Le MJ définit et enregistre **Initial DEX** et **Species maximum** dans cet écran. INT et SIZ sont présentées pour référence et ne sont pas entraînables.
+**Characteristics** affiche le solde crédité sous **Saved ticks**, les coches de la fiche sous **Foundry Experience** et les récompenses publiées à valider sous **Pending reward ticks**. **Review distribution in Summary** ouvre l’écran où le MJ valide ces récompenses et choisit les augmentations. Le MJ définit et enregistre **Initial DEX** et **Species maximum** dans **Characteristics**. INT et SIZ sont présentées pour référence et ne sont pas entraînables.
 
 - **Collect Experience ticks** : ajoute un tick pour chaque caractéristique dont le toggle Experience natif est coché, puis retire ce toggle.
 - **Force ticks**, puis **Save forced ticks** : remplace les compteurs renseignés ; une case vide laisse son compteur inchangé.
@@ -258,4 +258,4 @@ Installation et activation des modules : https://foundryvtt.com/article/modules/
 
 Structure des modules et manifeste : https://foundryvtt.com/article/module-development/
 
-Le moteur 0.18.16 vise strictement Foundry 14.367 et rqg 6.1.1. Une autre version doit faire l’objet d’une validation avant d’être prise en charge.
+Le moteur 0.18.17 vise strictement Foundry 14.367 et rqg 6.1.1. Une autre version doit faire l’objet d’une validation avant d’être prise en charge.
